@@ -1,0 +1,12 @@
+# Anti-secret & build artifacts (blueprint R9 / §7.2 / §17.2)
+*.key
+*.pem
+*.p12
+*secret*
+.env
+.env.*
+target/
+node_modules/
+.run-lock
+*.db
+state/
