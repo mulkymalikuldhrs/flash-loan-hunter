@@ -33,8 +33,9 @@ Blueprint v0.4 adalah dokumen rancangan (bukan implementasi). Perencanaan ini me
 
 | ID | Blocker | Dampak | Status |
 |---|---|---|---|
-| ENV-01 | Toolchain Rust absent (cargo/rustc/rustup tidak ditemukan) | `cargo check/test --locked` tidak bisa dijalankan; semua gate build = UNVERIFIED-NO-TOOLCHAIN | **Owner-gated**: instalasi butuh persetujuan eksplisit owner (pola yang sama berlaku di DhaherOS). Setelah disetujui → jalankan gelombang re-verifikasi FLH-V1. |
+| ENV-01 | Toolchain Rust absent (cargo/rustc/rustup tidak ditemukan) | `cargo check/test --locked` tidak bisa dijalankan; semua gate build = UNVERIFIED-NO-TOOLCHAIN | **TERSELESAIKAN 2026-11-22**: cargo/rustc **1.100.0** tersedia di `~/.cargo/bin` (muncul selama sesi; pin versi eksak tetap dijadwalkan FLH-V1). Gerbang penuh dijalankan: build OK, 207 tests pass, clippy -D warnings bersih, fmt bersih. |
 | ENV-02 | Quota cron free plan tercapai (bukti: job `dhos-eval-15m` gagal "cron_trigger quota exceeded") | Cron FLH dikonsolidasi menjadi 3 job; jadwal per-task dieksekusi berurutan oleh driver sesuai §7 | Mitigasi aktif |
+| ENV-04 | crates.io tidak dapat diakses (pola 403/WAF teramati di DhaherOS) | Resolusi dependency eksternal bisa gagal | Mitigasi: workspace **zero external dependency** (std-only) → `cargo test --offline` lulus tanpa jaringan. Dependency eksternal (alloy/solana-sdk) hanya dijadwalkan setelah ENV-04 selesai + ADR terkait. |
 | ENV-03 | Tidak ada endpoint RPC/AI approved (belum ada allowlist owner) | Ingestion hanya fixture/replay offline; tidak ada panggilan jaringan | Sesuai aturan — bukan defek |
 
 ## 3. Peta fase (§9 / §17.1)
@@ -116,7 +117,9 @@ Status awal semua: `PENDING` kecuali dicatat lain. Eksekutor: Integrator = sessi
 | 2026-11-22 | FLH-01 | DONE | AGENTS.md verbatim §7.4 + folder docs dibuat |
 | 2026-11-22 | FLH-03 | DONE (draft) | ADR-001-012-DRAFT-PACK.md — menunggu keputusan owner |
 | 2026-11-22 | WORK-PLAN | DONE | File ini + 3 cron (driver/audit/progress) |
-| 2026-11-22 | FLH-02 | PENDING | Driver gelombang 0 lanjutan |
+| 2026-11-22 | FLH-02 | DONE | Workspace §6.4 lengkap: 19 crate + 2 apps + root config (5 sub-agen paralel FLH-02a..02e, kontrak SPEC-CONTRACT). Gerbang integrator: `cargo build --offline` OK · `cargo test --offline` **207 passed / 0 failed** · clippy `-D warnings` bersih (3 fix clone_on_copy) · `cargo fmt --check` bersih · greps kepatuhan R1-R10 bersih · executor exit-2 by default · scanner reject-all fail-closed. Cargo.lock 21 paket, 0 dep eksternal |
+| 2026-11-22 | FLH-02e | DONE | README + CHANGELOG + banner.svg/png + flow-diagram.html/png (render chromium, zero overlap) + RELEASE-TEMPLATE |
+| 2026-11-22 | RELEASE v0.1.0 | DONE | Tag v0.1.0 + manifest docs/evidence/RELEASE-0.1.0.md (commit, toolchain 1.100.0, bukti gerbang) |
 
 ## 6. Model delegasi (per §7.4)
 

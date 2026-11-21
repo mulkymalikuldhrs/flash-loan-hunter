@@ -1,0 +1,20 @@
+# flh-strategy — discovery kandidat deterministik (read-only, allowlist-gated).
+# Provenance: blueprint v0.4 (sha256 993903aa...) §6.1, §6.3.3, FR-02/03, §16.2.5, P-07.
+# Kontrak API: docs/evidence/SPEC-CONTRACT.md (bagian flh-strategy).
+# ZERO dependency eksternal (std only, ENV-04). flh-ingestion adalah path dep workspace
+# yang disyaratkan kontrak (tipe Snapshot + is_fresh), bukan dependency eksternal.
+[package]
+name = "flh-strategy"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description.workspace = true
+keywords.workspace = true
+publish.workspace = true
+
+[dependencies]
+flh-domain = { workspace = true }
+flh-registry = { workspace = true }
+flh-ingestion = { workspace = true }

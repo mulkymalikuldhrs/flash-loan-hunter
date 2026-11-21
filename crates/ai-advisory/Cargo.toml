@@ -1,0 +1,12 @@
+[package]
+name = "flh-ai-advisory"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "AI provider profile schema + SSRF origin guard, pure offline (blueprint v0.4 section 7.1/7.2, FR-11); zero external deps, NO network calls"
+
+# Catatan dependency: crate ini murni schema + guard tekstual dan tidak memakai tipe
+# flh-domain apa pun, sehingga TIDAK memiliki dependency (bukan hanya eksternal) —
+# sesuai batasan tugas: std only, offline-buildable, tanpa panggilan jaringan.
+
+[dependencies]

@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="Flash Loan Hunter — banner blueprint v0.4">
+  <title>FLASH LOAN HUNTER — EVM + Solana · read-first · fail-closed · audit-first</title>
+  <defs>
+    <linearGradient id="amberTeal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#F59E0B"/>
+      <stop offset="1" stop-color="#3AAFA9"/>
+    </linearGradient>
+    <linearGradient id="bgMetal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#101B30"/>
+      <stop offset="0.55" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#0B1120"/>
+    </linearGradient>
+    <linearGradient id="scanGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#F59E0B" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#F59E0B" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#3AAFA9" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#1C2941" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- latar dark metal + grid halus -->
+  <rect width="1200" height="300" fill="url(#bgMetal)"/>
+  <rect width="1200" height="300" fill="url(#grid)" opacity="0.35"/>
+
+  <!-- garis tepi atas/bawah gradien amber-teal -->
+  <rect x="0" y="0" width="1200" height="2" fill="url(#amberTeal)" opacity="0.55"/>
+  <rect x="0" y="298" width="1200" height="2" fill="url(#amberTeal)" opacity="0.55"/>
+
+  <!-- corner brackets -->
+  <g stroke="#3AAFA9" stroke-width="2" fill="none" opacity="0.45">
+    <path d="M20 32V16h16"/>
+    <path d="M1164 16h16v16"/>
+    <path d="M20 268v16h16"/>
+    <path d="M1180 268v16h-16"/>
+  </g>
+
+  <!-- garis scan horizontal (SMIL, tanpa JavaScript) -->
+  <g opacity="0.8">
+    <animateTransform attributeName="transform" type="translate" values="0 -30; 0 300" dur="3s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0.85;0.85;0" keyTimes="0;0.15;0.85;1" dur="3s" repeatCount="indefinite"/>
+    <rect x="48" y="4" width="1104" height="12" fill="url(#scanGlow)" opacity="0.18"/>
+    <rect x="48" y="10" width="1104" height="2" fill="url(#amberTeal)" opacity="0.9"/>
+  </g>
+
+  <!-- overline status (faktual: blueprint, bukan sistem live) -->
+  <text x="64" y="88" font-family="'Segoe UI','Liberation Sans',Arial,Helvetica,sans-serif" font-size="14" letter-spacing="5" font-weight="600" fill="#F59E0B" opacity="0.92">BLUEPRINT v0.4 · READ-FIRST · NO LIVE EXECUTION</text>
+
+  <!-- judul -->
+  <text x="60" y="152" font-family="'Segoe UI','Liberation Sans',Arial,Helvetica,sans-serif" font-size="64" font-weight="800" letter-spacing="2" fill="url(#amberTeal)">FLASH LOAN HUNTER</text>
+
+  <!-- pembatas tipis -->
+  <rect x="66" y="174" width="520" height="2" fill="#243B55"/>
+
+  <!-- subtitle -->
+  <text x="64" y="206" font-family="'Segoe UI','Liberation Sans',Arial,Helvetica,sans-serif" font-size="21" letter-spacing="1" fill="#94A3B8">EVM + Solana · read-first · fail-closed · audit-first</text>
+
+  <!-- 3 dot pulsing = pipeline discover / simulate / gate -->
+  <g font-family="'Segoe UI','Liberation Sans',Arial,Helvetica,sans-serif">
+    <line x1="988" y1="246" x2="1056" y2="246" stroke="#334155" stroke-width="1" stroke-dasharray="3 3"/>
+    <line x1="1072" y1="246" x2="1140" y2="246" stroke="#334155" stroke-width="1" stroke-dasharray="3 3"/>
+    <circle cx="980" cy="246" r="7" fill="#F59E0B">
+      <animate attributeName="opacity" values="0.25;1;0.25" dur="2.4s" begin="0s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="1064" cy="246" r="7" fill="#A9B4C0">
+      <animate attributeName="opacity" values="0.25;1;0.25" dur="2.4s" begin="0.4s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="1148" cy="246" r="7" fill="#3AAFA9">
+      <animate attributeName="opacity" values="0.25;1;0.25" dur="2.4s" begin="0.8s" repeatCount="indefinite"/>
+    </circle>
+    <text x="980" y="274" font-size="10" letter-spacing="2" fill="#64748B" text-anchor="middle">DISCOVER</text>
+    <text x="1064" y="274" font-size="10" letter-spacing="2" fill="#64748B" text-anchor="middle">SIMULATE</text>
+    <text x="1148" y="274" font-size="10" letter-spacing="2" fill="#64748B" text-anchor="middle">GATE</text>
+  </g>
+</svg>

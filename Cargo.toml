@@ -1,0 +1,83 @@
+# =============================================================================
+# Flash Loan Hunter — Cargo workspace root (FLH-02a)
+#
+# Provenance: blueprint v0.4 (sha256 993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3)
+#   §6.4 (struktur workspace), §17.2 (secure SDLC/CI), §12 (rules).
+# Kontrak API antar-crate: docs/evidence/SPEC-CONTRACT.md (pelanggaran = tidak diterima).
+# Blueprint adalah satu-satunya source of truth (§12.13); file ini tidak membuat aturan baru.
+#
+# Kebijakan keras workspace:
+#   - ZERO dependency eksternal — hanya `std` (ENV-04: crates.io tidak dapat diakses
+#     di sandbox). Workspace WAJIB lulus `cargo test --offline` setelah seluruh
+#     member directory tersedia.
+#   - Edition 2021, rust-version 1.75, tanpa `unsafe`, tanpa panic di library code.
+#   - Semua member WAJIB `publish = false` (diwariskan dari workspace.package).
+#   - Fail-closed: biaya/limit yang tidak diketahui = None = REJECT (§12.4, §16.2.3).
+# =============================================================================
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/registry",
+    "crates/ingestion",
+    "crates/evm-engine",
+    "crates/solana-engine",
+    "crates/adapter-aave",
+    "crates/adapter-balancer",
+    "crates/adapter-uniswap-v2",
+    "crates/adapter-uniswap-v3",
+    "crates/adapter-kamino",
+    "crates/adapter-solend",
+    "crates/simulator",
+    "crates/strategy",
+    "crates/risk-policy",
+    "crates/signing-interface",
+    "crates/broadcaster",
+    "crates/reconciliation",
+    "crates/ai-advisory",
+    "crates/telemetry",
+    "apps/scanner",
+    "apps/executor",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.75"
+license = "LicenseRef-TBD-Owner-Decision"
+authors = ["Mulky Malikul Dhaher <mulkymalikuldhr@mail.com>"]
+description = "Flash Loan Hunter - multi-chain flash-loan opportunity scanner and simulator (read-only; blueprint v0.4)"
+keywords = ["defi", "flash-loan", "arbitrage", "simulation", "risk"]
+publish = false
+
+# Path dependency untuk SEMUA crate + apps (§6.4); member merujuk via `workspace = true`.
+[workspace.dependencies]
+flh-domain = { path = "crates/domain" }
+flh-registry = { path = "crates/registry" }
+flh-ingestion = { path = "crates/ingestion" }
+flh-evm-engine = { path = "crates/evm-engine" }
+flh-solana-engine = { path = "crates/solana-engine" }
+flh-adapter-aave = { path = "crates/adapter-aave" }
+flh-adapter-balancer = { path = "crates/adapter-balancer" }
+flh-adapter-uniswap-v2 = { path = "crates/adapter-uniswap-v2" }
+flh-adapter-uniswap-v3 = { path = "crates/adapter-uniswap-v3" }
+flh-adapter-kamino = { path = "crates/adapter-kamino" }
+flh-adapter-solend = { path = "crates/adapter-solend" }
+flh-simulator = { path = "crates/simulator" }
+flh-strategy = { path = "crates/strategy" }
+flh-risk-policy = { path = "crates/risk-policy" }
+flh-signing-interface = { path = "crates/signing-interface" }
+flh-broadcaster = { path = "crates/broadcaster" }
+flh-reconciliation = { path = "crates/reconciliation" }
+flh-ai-advisory = { path = "crates/ai-advisory" }
+flh-telemetry = { path = "crates/telemetry" }
+flh-scanner = { path = "apps/scanner" }
+flh-executor = { path = "apps/executor" }
+
+# overflow-checks wajib di SEMUA profil: aritmetika u128 finansial tidak boleh
+# membungkam overflow secara diam-diam (§4.1, §17.3).
+[profile.release]
+overflow-checks = true
+
+[profile.dev]
+overflow-checks = true

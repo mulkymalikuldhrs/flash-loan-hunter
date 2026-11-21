@@ -1,0 +1,13 @@
+[package]
+name = "flh-domain"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description.workspace = true
+keywords.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Sengaja kosong — ZERO dependency eksternal, std only (ENV-04 / §17.2).

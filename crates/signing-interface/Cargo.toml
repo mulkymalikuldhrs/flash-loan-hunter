@@ -1,0 +1,12 @@
+[package]
+name = "flh-signing-interface"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Signer abstraction + transaction policy enforcement point, NO key material ever (blueprint v0.4 section 8.1, FR-08); zero external deps"
+
+[dependencies]
+flh-domain = { workspace = true }
+# Workspace-internal path dep (bukan dependency eksternal/crates.io): PolicyConfig dan
+# KillSwitch dimiliki crate flh-risk-policy menurut kontrak SPEC-CONTRACT.md (I-1).
+flh-risk-policy = { workspace = true }

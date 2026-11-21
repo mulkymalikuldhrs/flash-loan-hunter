@@ -1,0 +1,14 @@
+[package]
+name = "flh-scanner"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+
+[dependencies]
+flh-domain = { workspace = true }
+flh-registry = { workspace = true }
+flh-ingestion = { workspace = true }
+flh-strategy = { workspace = true }
+flh-simulator = { workspace = true }
+flh-risk-policy = { workspace = true }

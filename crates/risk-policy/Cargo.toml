@@ -1,0 +1,13 @@
+[package]
+name = "flh-risk-policy"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Fail-closed risk gate + kill switch (blueprint v0.4 section 4.1, FR-06/07/10/13); zero external deps"
+
+[dependencies]
+flh-domain = { workspace = true }
+# Workspace-internal path dep (bukan dependency eksternal/crates.io). Dibutuhkan karena
+# kontrak SPEC-CONTRACT.md I-1 menetapkan RiskGate::evaluate menerima `&SimulationResult`
+# yang dimiliki crate flh-simulator.
+flh-simulator = { workspace = true }

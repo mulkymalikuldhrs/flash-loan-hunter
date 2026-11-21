@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Flash Loan Hunter — Cara Kerja (diagram alur phased vertical)</title>
+<style>
+  :root{
+    --bg:#F8FAFC; --fill:#E9EEF3; --ink:#243447; --ink-soft:#5B6B7E; --ink-mute:#64748B;
+    --line:#D6DFE8; --line-soft:#DEE5EC; --accent:#4C6EF5; --red:#A63D3D; --red-ink:#7A2E2E;
+    --dash:#8FA3B8;
+  }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  body{ margin:0; background:var(--bg); font-family:'Segoe UI','Liberation Sans',Arial,Helvetica,sans-serif; color:var(--ink); }
+  #canvas{ width:1120px; margin:24px; background:var(--bg); padding:28px 30px 24px; border:1px solid var(--line-soft); border-radius:12px; }
+
+  /* ---------- header ---------- */
+  .dg-head{ margin-bottom:20px; }
+  .dg-head .row{ display:flex; align-items:baseline; gap:14px; }
+  h1{ font-size:24px; font-weight:800; letter-spacing:0.2px; }
+  .status-chip{ font-size:11px; font-weight:700; letter-spacing:1px; color:var(--ink-soft); background:#E2E8F0; border-radius:4px; padding:3px 8px; }
+  .dg-sub{ font-size:12px; color:var(--ink-soft); margin-top:6px; }
+  .dg-sub .ref{ white-space:nowrap; }
+
+  /* ---------- layout utama: kolom fase + konektor + panel AI ---------- */
+  .layout{ display:grid; grid-template-columns:1fr 64px 300px; align-items:stretch; }
+
+  /* ---------- fase ---------- */
+  .phase{ background:#F1F5F9; border:1px solid var(--line-soft); border-radius:10px; padding:14px 16px 16px; }
+  .phase-head{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+  .phase-chip{ font-size:12px; font-weight:700; letter-spacing:0.5px; border-radius:5px; padding:3px 10px; }
+  .chip1{ background:#E2E8F0; color:#243447; }
+  .chip2{ background:#C9D6E4; color:#243447; }
+  .chip3{ background:#ABC0D6; color:#1E2A3A; }
+  .chip4{ background:#8FA9C6; color:#FFFFFF; }
+  .phase-head h2{ font-size:18px; font-weight:700; display:inline-block; border-bottom:2px solid var(--accent); padding-bottom:2px; }
+  .phase-note{ font-size:11px; color:var(--ink-mute); }
+  .disabled-badge{ font-size:11px; font-weight:700; letter-spacing:1px; color:#FFFFFF; background:var(--red); border-radius:4px; padding:3px 8px; }
+  .steps{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .step{ background:var(--fill); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .step h3{ font-size:14px; font-weight:600; margin-bottom:5px; }
+  .step p{ font-size:11px; line-height:1.5; color:var(--ink-soft); }
+  .step.audit{ background:#F8FAFC; border:2px dashed var(--dash); }
+  .step.audit h3{ color:var(--red-ink); }
+  .ref{ font-size:11px; color:#6B7A8C; background:#E2E8F0; border-radius:4px; padding:1px 6px; white-space:nowrap; }
+
+  /* ---------- panah antar fase (satu-satunya panah; arah ke bawah) ---------- */
+  .arrow{ height:38px; display:flex; justify-content:center; align-items:center; }
+  .arrow i{ position:relative; display:block; width:2px; height:100%; background:var(--accent); }
+  .arrow i::after{ content:""; position:absolute; bottom:-1px; left:-5px; border-left:6px solid transparent; border-right:6px solid transparent; border-top:8px solid var(--accent); }
+
+  /* ---------- fase 3 + pita kill switch ---------- */
+  .phase-exec{ position:relative; padding-left:62px; }
+  .kill-ribbon{ position:absolute; left:0; top:0; bottom:0; width:34px; background:var(--red); border-radius:10px 0 0 10px;
+    display:flex; align-items:center; justify-content:center; }
+  .kill-ribbon span{ writing-mode:vertical-rl; text-orientation:mixed; color:#FFFFFF; font-size:11px; font-weight:700; letter-spacing:3px; }
+
+  /* ---------- konektor dashed ke panel AI ---------- */
+  .ai-link{ position:relative; }
+  .ai-link::before{ content:""; position:absolute; top:96px; left:4px; right:4px; border-top:2px dashed var(--dash); }
+  .ai-link-label{ position:absolute; top:72px; left:0; right:0; text-align:center; font-size:11px; color:var(--ink-mute); }
+
+  /* ---------- panel AI advisory ---------- */
+  .ai-plane{ align-self:start; margin-top:70px; background:#F4F7FA; border:2px dashed var(--dash); border-radius:10px; padding:16px; }
+  .ai-plane h2{ font-size:15px; font-weight:700; margin-bottom:4px; }
+  .ai-plane .src{ font-size:11px; color:var(--ink-mute); margin-bottom:10px; }
+  .ai-plane ul{ list-style:square; margin-left:18px; }
+  .ai-plane li{ font-size:12px; color:var(--ink-soft); line-height:1.7; }
+  .ai-plane .plane-note{ font-size:11px; color:var(--ink-mute); margin-top:10px; }
+  .no-path{ margin-top:12px; background:#F7ECEC; border:2px solid var(--red); border-radius:8px; padding:10px 12px; }
+  .no-path strong{ font-size:12px; color:var(--red-ink); letter-spacing:0.3px; }
+  .no-path span{ display:block; font-size:11px; color:var(--red-ink); margin-top:3px; }
+
+  /* ---------- band bawah: observability + control plane ---------- */
+  .foot-band{ margin-top:16px; background:#EDF1F6; border:1px solid var(--line-soft); border-radius:8px; padding:10px 14px; display:flex; gap:28px; flex-wrap:wrap; }
+  .foot-band div{ font-size:11px; color:#44546A; line-height:1.6; }
+  .foot-band strong{ color:var(--ink); font-weight:700; }
+
+  /* ---------- legenda ---------- */
+  .legend{ margin-top:14px; display:flex; align-items:center; gap:18px; flex-wrap:wrap; font-size:11px; color:var(--ink-mute); }
+  .legend .item{ display:flex; align-items:center; gap:6px; }
+  .lg{ width:12px; height:12px; border-radius:3px; display:inline-block; }
+  .lg-step{ background:var(--fill); border:1px solid var(--line); }
+  .lg-audit{ background:#F8FAFC; border:2px dashed var(--dash); }
+  .lg-kill{ background:var(--red); }
+  .lg-ai{ background:#F4F7FA; border:2px dashed var(--dash); }
+  .lg-arrow{ width:2px; height:12px; background:var(--accent); position:relative; }
+  .lg-arrow::after{ content:""; position:absolute; bottom:0; left:-4px; border-left:5px solid transparent; border-right:5px solid transparent; border-top:6px solid var(--accent); }
+  .legend-note{ margin-left:auto; color:var(--ink-mute); }
+</style>
+</head>
+<body>
+<main id="canvas">
+
+  <header class="dg-head">
+    <div class="row">
+      <h1>Cara Kerja — Flash Loan Hunter</h1>
+      <span class="status-chip">BLUEPRINT v0.4 · RANCANGAN · TIDAK LIVE</span>
+    </div>
+    <p class="dg-sub">Layout C: phased vertical · Alur mengikuti blueprint §6.1 (diagram alur logis) + 11 komponen §6.3 · Semua gate bersifat fail-closed; eksekusi disabled by default. <span class="ref">rancangan — belum ada implementasi terverifikasi</span></p>
+  </header>
+
+  <div class="layout">
+
+    <section class="main-col">
+
+      <!-- FASE 1 — DATA PLANE -->
+      <section class="phase">
+        <div class="phase-head">
+          <span class="phase-chip chip1">Fase 1</span>
+          <h2>Data Plane</h2>
+          <span class="phase-note">read-only · sumber data hanya dari allowlist owner</span>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <h3>RPC / feed (allowlisted)</h3>
+            <p>provider dalam allowlist; pubsub sebagai sinyal cepat, bukan satu-satunya sumber state <span class="ref">§6.3.1</span></p>
+          </div>
+          <div class="step">
+            <h3>Ingestion</h3>
+            <p>block/slot tag · checkpoint · freshness · dedup · rekonsiliasi state <span class="ref">§6.3.1</span></p>
+          </div>
+          <div class="step">
+            <h3>Deployment Registry</h3>
+            <p>allowlist + provenance + status verifikasi; tanpa auto-discovery <span class="ref">§6.3.2</span></p>
+          </div>
+          <div class="step">
+            <h3>Candidate Discovery</h3>
+            <p>deterministik; scanner hanya menghasilkan kandidat — tidak menandatangani/mengirim <span class="ref">§6.3.3</span></p>
+          </div>
+        </div>
+      </section>
+
+      <div class="arrow" aria-hidden="true"><i></i></div>
+
+      <!-- FASE 2 — EVALUASI -->
+      <section class="phase">
+        <div class="phase-head">
+          <span class="phase-chip chip2">Fase 2</span>
+          <h2>Evaluasi</h2>
+          <span class="phase-note">simulasi penuh + gate deterministik, semua offline</span>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <h3>Full Transaction Simulator</h3>
+            <p>borrow → legs → repayment → fee/rounding → slippage → gas/compute → kondisi revert; simulasi bukan bukti inclusion/profit <span class="ref">§6.3.4</span></p>
+          </div>
+          <div class="step">
+            <h3>Risk + Net-Profit Gate</h3>
+            <p>keputusan deterministik; data stale, biaya tak diketahui, atau profit di bawah ambang → tolak <span class="ref">§6.3.5</span></p>
+          </div>
+          <div class="step audit">
+            <h3>Reject + auditable reason</h3>
+            <p>ke audit log — kandidat diterima MAUPUN ditolak terekam dengan alasan (FR-10)</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="arrow" aria-hidden="true"><i></i></div>
+
+      <!-- FASE 3 — EKSEKUSI (DISABLED BY DEFAULT) -->
+      <section class="phase phase-exec">
+        <div class="kill-ribbon" role="note" aria-label="kill switch"><span>KILL SWITCH</span></div>
+        <div class="phase-head">
+          <span class="phase-chip chip3">Fase 3</span>
+          <h2>Eksekusi</h2>
+          <span class="disabled-badge">DISABLED BY DEFAULT</span>
+          <span class="phase-note">butuh policy config eksplisit + gate; kill switch engaged = semua gate menolak (FR-13) · tanpa approval owner tidak ada live</span>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <h3>Tx Builder</h3>
+            <p>protocol-specific adapters — encoding/callback/repayment per adapter; status unsupported sampai deployment terverifikasi <span class="ref">§6.3.6</span></p>
+          </div>
+          <div class="step">
+            <h3>Signer terpisah</h3>
+            <p>policy-limited; tidak ada key di AI plane atau domain crates <span class="ref">§6.3.7</span></p>
+          </div>
+          <div class="step">
+            <h3>Broadcaster</h3>
+            <p>public/private relay per kebijakan; biaya gagal dan status inclusion dicatat <span class="ref">§6.3.8</span></p>
+          </div>
+        </div>
+      </section>
+
+      <div class="arrow" aria-hidden="true"><i></i></div>
+
+      <!-- FASE 4 — PASCA-TRADE -->
+      <section class="phase">
+        <div class="phase-head">
+          <span class="phase-chip chip4">Fase 4</span>
+          <h2>Pasca-trade</h2>
+          <span class="phase-note">nilai aktual, bukan ekspektasi</span>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <h3>Receipt Reconciler</h3>
+            <p>hitung delta aset/biaya aktual dari receipt/finality; revert/unknown tidak menghasilkan realized profit positif <span class="ref">§6.3.9</span></p>
+          </div>
+          <div class="step">
+            <h3>PnL Ledger + dataset evaluasi offline</h3>
+            <p>rollback-capable; keputusan ekonomi dibandingkan dengan hasil aktual <span class="ref">§12.11</span></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- band lintang: observability + control plane -->
+      <div class="foot-band">
+        <div><strong>Observability</strong> <span class="ref">§6.3.11</span> — metrik/log tersanitasi, korelasi per kandidat/transaksi, alarm stale data/fee spike/limit.</div>
+        <div><strong>Control plane bersama</strong> <span class="ref">§6.2</span> — policy, allowlist, audit log, evaluation store, secret reference, approval, kill switch.</div>
+      </div>
+    </section>
+
+    <!-- konektor dashed read-only -->
+    <div class="ai-link" aria-hidden="true">
+      <span class="ai-link-label">read-only</span>
+    </div>
+
+    <!-- PANEL SAMPING: AI ADVISORY PLANE -->
+    <aside class="ai-plane">
+      <h2>AI Advisory Plane (read-only)</h2>
+      <p class="src">komponen §6.3.10 · kebijakan otonomi §7.1</p>
+      <ul>
+        <li>research</li>
+        <li>docs</li>
+        <li>hypotheses</li>
+        <li>post-trade analysis</li>
+      </ul>
+      <p class="plane-note">garis putus-putus = aliran data konsep saja, bukan jalur eksekusi; tanpa tool signing, tanpa shell, tanpa endpoint submission.</p>
+      <div class="no-path">
+        <strong>NO path to signer / keys / submit</strong>
+        <span>L4 DILARANG (§7.1, §12.7) — AI tidak boleh pegang key, pilih URL bebas, ubah policy, atau kirim transaksi.</span>
+      </div>
+    </aside>
+
+  </div>
+
+  <div class="legend">
+    <span class="item"><i class="lg lg-step"></i> langkah (dalam fase: tanpa panah)</span>
+    <span class="item"><i class="lg lg-audit"></i> output audit / reject</span>
+    <span class="item"><i class="lg lg-kill"></i> kill switch</span>
+    <span class="item"><i class="lg lg-ai"></i> AI plane (read-only)</span>
+    <span class="item"><i class="lg-arrow"></i> panah antar fase (arah bawah)</span>
+    <span class="legend-note">Sumber: blueprint v0.4 §6.1, §6.3 · bukan instruksi operasional.</span>
+  </div>
+
+</main>
+</body>
+</html>
