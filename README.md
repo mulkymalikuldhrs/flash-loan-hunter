@@ -1,6 +1,6 @@
 # FLASH LOAN HUNTER
 
-![Blueprint v0.4](https://img.shields.io/badge/blueprint-v0.4-243447) | ![status: skeleton — TIDAK live](https://img.shields.io/badge/status-skeleton%20%2F%20NOT%20live-C6866A) | ![rust: pinned pending](https://img.shields.io/badge/rust-toolchain%20pending-D97706) | ![license: TBD owner](https://img.shields.io/badge/license-TBD-lightgrey)
+![Blueprint v0.4](https://img.shields.io/badge/blueprint-v0.4-243447) | ![status: skeleton — TIDAK live](https://img.shields.io/badge/status-skeleton%20%2F%20NOT%20live-C6866A) | ![rust 1.100.0 — gates verified](https://img.shields.io/badge/rust-1.100.0%20gates%20verified-3AAFA9) | ![license: TBD owner](https://img.shields.io/badge/license-TBD-lightgrey)
 
 ![banner — Flash Loan Hunter](docs/assets/banner.svg)
 
@@ -13,7 +13,7 @@
 > **Status: blueprint/rancangan saja.** Belum ada implementasi, audit, pengujian, deployment, atau transaksi live yang diklaim oleh repositori ini. *(verbatim dari blueprint v0.4 §20 — "README proyek (tertanam dalam source of truth)")*
 
 - Dokumen ini **BUKAN** bukti bahwa bot sudah dibuat, dites, diaudit, atau menghasilkan profit (§12.1).
-- Verifikasi build (2026-11-22, integrator): cargo/rustc **1.100.0** tersedia di sandbox (`~/.cargo/bin`) — gerbang penuh dijalankan: `cargo build --offline` OK · `cargo test --offline` **207 passed / 0 failed** · `cargo clippy --all-targets -- -D warnings` bersih · `cargo fmt --check` bersih (bukti: docs/evidence/RELEASE-0.1.0.md).
+- Verifikasi build (2026-11-22, integrator): cargo/rustc **1.100.0** (`~/.cargo/bin`) — gerbang penuh dijalankan dan **diulang dari kondisi bersih (`cargo clean`) dengan hasil identik**: `cargo build --offline` OK · `cargo test --offline` **207 passed / 0 failed** · `cargo clippy --all-targets -- -D warnings` bersih · `cargo fmt --check` bersih (bukti: docs/evidence/RELEASE-0.1.0.md).
 - Status build skeleton: **terverifikasi pada tingkat skeleton** — 21 paket (19 crate + 2 apps) kompilasi, 207 unit test lulus, 0 dependency eksternal (offline-buildable, ENV-04).
 - Yang TIDAK diklaim: tidak ada verifikasi on-chain, tidak ada endpoint live, tidak ada uji protokol nyata, tidak ada audit — semua tetap fail-closed (executor menolak jalan by default; scanner default policy = reject-all).
 - Tidak ada klaim profit, tidak ada endpoint live, tidak ada secret, dan tidak ada instruksi install/run di README ini — perintah install/run **sengaja tidak dicantumkan** sampai repo dan toolchain resmi ditetapkan (§20).

@@ -6,6 +6,10 @@ Format: Keep a Changelog (ringkas). Bahasa Indonesia.
 
 ## [Unreleased]
 
+### Evidence (tanpa perubahan kode)
+
+- Re-verifikasi gerbang penuh dari kondisi bersih (`cargo clean` → build/test/clippy/fmt `--offline`, toolchain 1.100.0 di-reinstall): hasil **identik** — 207 passed / 0 failed, clippy `-D warnings` bersih, fmt bersih, executor exit-2 by default, scanner reject-all fail-closed, greps kepatuhan R1–R10 bersih.
+
 ### Planned — BLOCKED menunggu keputusan owner (ADR)
 
 - Adapter pilot (satu chain, satu protocol/market, satu strategi) — **BLOCKED** menunggu ADR-002/003 (+ verifikasi deployment on-chain).
@@ -16,11 +20,12 @@ Format: Keep a Changelog (ringkas). Bahasa Indonesia.
 ### Added
 
 - Paket perencanaan: `docs/evidence/WORK-PLAN.md` (work breakdown 21 task + ledger), `docs/decisions/ADR-001-012-DRAFT-PACK.md` (12 keputusan terbuka, status proposed), `docs/evidence/SPEC-CONTRACT.md` (kontrak API antar-crate), `AGENTS.md` (verbatim §7.4).
-- Workspace skeleton 19 crate + 2 apps (FLH-02) per struktur §6.4 — status build: **UNVERIFIED-NO-TOOLCHAIN (ENV-01)**.
+- Workspace skeleton 19 crate + 2 apps (FLH-02) per struktur §6.4 — status build: **terverifikasi** (gerbang penuh `--offline` lulus; bukti: [docs/evidence/RELEASE-0.1.0.md](docs/evidence/RELEASE-0.1.0.md)).
 - Dokumentasi & aset: `README.md`, `docs/assets/banner.svg` + `docs/assets/banner.png` (banner animasi SMIL + fallback statis), `docs/diagrams/flow-diagram.html` + `docs/assets/flow-diagram.png` (diagram alur §6.1/§6.3), `docs/evidence/RELEASE-TEMPLATE.md` (template release manifest §18.2).
 - Cron konsolidasi (ENV-02, kuota cron terbatas): `flh-driver-6h` (driver task), `flh-audit-daily` (audit kepatuhan R1–R10), `flh-progress-daily` (digest progres).
 
 ### Catatan kejujuran
 
-- **Semua build/test UNVERIFIED-NO-TOOLCHAIN (ENV-01)** — toolchain Rust (cargo/rustc) absen di lingkungan kerja; tidak ada gerbang yang dihitung lulus. Tidak ada klaim audit, uji, deployment, ataupun profit.
+- Build/test/clippy/fmt skeleton **terverifikasi** pada level skeleton (207 tests, 0 dep eksternal, `--offline`). Ini BUKAN verifikasi protokol/on-chain, BUKAN audit, dan BUKAN klaim profit.
+- Verifikasi bersifat sandbox-lokal (ENV-01 bergantung keberadaan toolchain di lingkungan kerja; pin versi eksak dijadwalkan FLH-V1). Setiap run driver mengulang gerbang agar klaim tetap dapat direproduksi.
 - Keputusan angka ambang, chain/venue/strategi, provider, signer, dan pendanaan tetap menunggu owner (WORK-PLAN §10; ADR pack) — agen tidak mengisinya.
