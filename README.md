@@ -136,10 +136,14 @@ Source of truth tunggal: [FLASH-LOAN-HUNTER-BLUEPRINT.md](../upload/FLASH-LOAN-H
 | Economics & strategi berbasis bukti | §4 |
 | Matriks protokol | §5 |
 | Arsitektur (alur §6.1, komponen §6.3, workspace §6.4) | §6 |
-| AI policy (otonomi, L1–L4) | §7 |
+| AI policy (otonomi, L0–L4) | §7 |
 | Threat model | §8 |
 | Release gates & acceptance criteria | §10 dan §19 |
 | Rules & tata kelola source of truth | §12 |
+| Dokumentasi, operasi & change control | §18 |
+| Changelog (entri kebijakan 0.1–0.4) | §22 |
+| Worklog | §23 |
+| TODO & keputusan kerja | §24 |
 
 ## Kredit (§21, verbatim)
 

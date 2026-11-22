@@ -1,3 +1,4 @@
+# Provenance: FLASH-LOAN-HUNTER-BLUEPRINT.md v0.4 sha256 993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3 (§18.1)
 [package]
 name = "flh-executor"
 version = "0.1.0"

@@ -12,7 +12,7 @@ Blueprint v0.4 adalah dokumen rancangan (bukan implementasi). Perencanaan ini me
 
 - **Yang boleh langsung mulai (tidak blocked):** semua pekerjaan offline — spesifikasi (I-1), skeleton workspace, domain model, registry allowlist, simulator deterministik pada fixture/replay, risk-policy fail-closed, telemetry, schema AI advisory, scanner read-only, dokumentasi, konfigurasi CI. Ini sesuai rekomendasi rilis awal blueprint §14 ("Rust read-only scanner + simulator... tidak ada signing") dan TODO P1 §24 yang tidak berlabel Blocked.
 - **Yang BLOCKED menunggu keputusan owner (ADR):** pilihan chain/venue/strategi pilot, sumber dana fee payer, seluruh angka ambang (net profit, slippage, budget gagal, dll.), pemilik risiko/signer, provider RPC/AI, aktifasi adapter (verifikasi deployment), executor, staging berbayar, apa pun live. (§13, §24 P0 Blocked).
-- **Blocker lingkungan:** toolchain Rust (cargo/rustc) **absen** di sandbox ini. Semua gerbang "cargo check/test lulus" direkam jujur sebagai `UNVERIFIED-NO-TOOLCHAIN` sampai owner menyetujui instalasi. Pelaksanaan file-level tetap berjalan.
+- **Status lingkungan terkini:** toolchain Rust (cargo/rustc **1.100.0**) TERSEDIA dan gerbang penuh terealisasi lulus (bukti: ledger §5 + docs/evidence/RELEASE-0.1.0.md). Keberadaan toolchain bersifat per-sesi sandbox — driver mengulang gerbang tiap run; bila absen kembali, status berjalan kembali `UNVERIFIED-NO-TOOLCHAIN` (catat jujur, jangan klaim lulus).
 
 ## 1. Pembatasan mutlak pelaksanaan (dirujuk, bukan diubah)
 
@@ -59,7 +59,7 @@ Status awal semua: `PENDING` kecuali dicatat lain. Eksekutor: Integrator = sessi
 | ID | Task | Artefak | Trace blueprint | Gate/bukti |
 |---|---|---|---|---|
 | FLH-01 | Tata kelola workspace: `AGENTS.md` verbatim dari §7.4 + template ADR + folder docs | AGENTS.md; docs/decisions/, docs/runbooks/, docs/protocol-registry/ | §7.4, §12.1, §18.1 | File ada; tidak ada aturan baru; provenance header |
-| FLH-02 | Bootstrap workspace Rust per §6.4: Cargo workspace, 19 crate stub kompilasi + apps/scanner + apps/executor (disabled) + docs/; rust-toolchain pin; .gitignore anti-secret | Cargo.toml, crates/*, apps/* | §6.4, §17.2 | `cargo check --locked` → **UNVERIFIED-NO-TOOLCHAIN** (ENV-01) sampai ENV-01 selesai |
+| FLH-02 | Bootstrap workspace Rust per §6.4: Cargo workspace, 19 crate stub kompilasi + apps/scanner + apps/executor (disabled) + docs/; rust-toolchain pin; .gitignore anti-secret | Cargo.toml, crates/*, apps/* | §6.4, §17.2 | **DONE — terealisasi** (ENV-01 resolved): build/test/clippy/fmt `--locked --offline` lulus, 207 tests / 0 failed (ledger §5, RELEASE-0.1.0.md) |
 | FLH-03 | Paket ADR draft ADR-001..012 untuk 12 keputusan terbuka (status `proposed`, rekomendasi [USULAN]) | docs/decisions/ADR-001-012-DRAFT-PACK.md | §13, §12.1, §24 P0 | Owner review & approve/reject tiap ADR |
 
 ### Gelombang 1 — Spesifikasi (I-1; D1)
@@ -72,7 +72,7 @@ Status awal semua: `PENDING` kecuali dicatat lain. Eksekutor: Integrator = sessi
 
 | ID | Task | Artefak | Trace | Gate |
 |---|---|---|---|---|
-| FLH-05 | `domain` crate: tipe money/amount decimal eksplisit (no float), chain/cluster, token identity, candidate + provenance (block/slot, sumber, expiry), policy result | crates/domain | §6.4, §17.3 unit | Test decimals/rounding/overflow; UNVERIFIED-NO-TOOLCHAIN s/d ENV-01 |
+| FLH-05 | `domain` crate: tipe money/amount decimal eksplisit (no float), chain/cluster, token identity, candidate + provenance (block/slot, sumber, expiry), policy result | crates/domain | §6.4, §17.3 unit | Test decimals/rounding/overflow; gate `cargo test --locked --offline` wajib lulus (ENV-01 resolved; bila toolchain absen lagi → UNVERIFIED-NO-TOOLCHAIN, jangan hitung lulus) |
 | FLH-06 | `registry` crate: allowlist ber-provenance (field §18.1), status enum, pemicu re-check; TIDAK ada auto-discovery; store file-backed | crates/registry | §18.1, §6.3.2, §12.3 | Entri tanpa bukti = tidak aktif; test penolakan |
 | FLH-10 | `risk-policy` crate: schema policy (angka = fail-closed/disabled sampai ADR-007), formula net-profit §4.1, freshness rejection, kill switch state machine | crates/risk-policy | FR-06/07/13, §4.1, §16.2.3 | Test adversarial: semua input hilang/tidak diketahui → REJECT |
 | FLH-11 | `telemetry` crate: correlation ID, daftar metrik §11.1, redaksi log | crates/telemetry | §6.3.11, §11.1, §11.2 | Test: nilai secret tidak pernah muncul di log |
@@ -121,6 +121,7 @@ Status awal semua: `PENDING` kecuali dicatat lain. Eksekutor: Integrator = sessi
 | 2026-11-22 | FLH-02e | DONE | README + CHANGELOG + banner.svg/png + flow-diagram.html/png (render chromium, zero overlap) + RELEASE-TEMPLATE |
 | 2026-11-22 | RELEASE v0.1.0 | DONE | Tag v0.1.0 + manifest docs/evidence/RELEASE-0.1.0.md (commit, toolchain 1.100.0, bukti gerbang) |
 | 2026-11-22 | FLH-02 (re-verify) | DONE | Toolchain 1.100.0 reinstall + gerbang penuh dari `cargo clean`: build OK · test **207/0** · clippy `-D warnings` bersih · fmt bersih · executor exit-2 · scanner reject-all · greps R1-R10 bersih (0 unsafe/0 network/0 secret/0 fee hard-coded). Konsistensi CHANGELOG/README badge diperbaiki; mode file dinormalisasi 644 |
+| 2026-11-22 | FLH-AUDIT-RECHECK | DONE | Audit penuh ulang vs blueprint (sha256 diverifikasi identik) oleh sub-agen read-only: **0 KRITIS**, R1–R10 bersih, §6.4/§6.3/§19/§17.1/§21/§22 sesuai. Perbaikan: F-01 manifest §18.2 dilengkapi (commit sha, digest artefak, change record CR-FLH-20261122-01, konfig non-secret, chain target none, approver pending) · F-02 narasi basi WORK-PLAN §0/FLH-02/FLH-05 disinkron · F-03 provenance §18.1 di 21 member Cargo.toml · F-04 marker [52] dikembalikan verbatim · F-05 README nav +§18/§22/§23/§24, L1–L4→L0–L4. F-06 (kill switch runtime) owner-gated; F-07 fixture test OK. Gerbang pasca-fix: build OK · 207/0 · clippy bersih · fmt bersih |
 
 ## 6. Model delegasi (per §7.4)
 

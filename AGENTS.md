@@ -39,7 +39,7 @@ Blueprint ini adalah source of truth. Workspace, command, dependency, chain, ada
 ## Batas yang tidak dapat dikesampingkan
 
 - Jangan membaca, meminta, menampilkan, menyimpan, mengirim, atau menggunakan private key, seed phrase, API key, credential, atau secret.
-- Perlakukan Secure by Design sebagai prinsip tanggung jawab desain dan secure defaults; itu bukan pengganti threat model, audit, atau bukti keamanan untuk kontrak/protokol target.
+- Perlakukan Secure by Design sebagai prinsip tanggung jawab desain dan secure defaults; itu bukan pengganti threat model, audit, atau bukti keamanan untuk kontrak/protokol target. [52]
 - Jangan memilih endpoint bebas; gunakan hanya endpoint/sumber yang disetujui dan dibatasi. Jangan mengeksploitasi target eksternal.
 - Jangan menandatangani, mengirim, menyiarkan, atau memicu transaksi live.
 - Jangan mengubah risk policy, limit, allowlist, fee budget, kill switch, signer permission, atau approval.
