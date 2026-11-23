@@ -1,7 +1,7 @@
 # FLASH LOAN HUNTER — Work Plan Pelaksanaan Pembangunan
 
 **Status:** Paket perencanaan implementasi. File ini **BUKAN** source of truth dan **tidak mendefinisikan kebijakan baru**.
-**Otoritas tunggal:** `upload/FLASH-LOAN-HUNTER-BLUEPRINT.md` v0.4 (2026-11-22) — sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`, 971 baris, dibaca penuh tanpa skip.
+**Otoritas tunggal:** `docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md` (salinan embed verbatim; sumber owner sandbox `upload/`) v0.4 (2026-11-22) — sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`, 971 baris, dibaca penuh tanpa skip.
 **Fungsi file ini** (sah per §18.1 — "file implementasi... harus menunjuk versi dokumen ini dan tidak boleh membuat aturan berbeda"): (1) work breakdown ber-trace, (2) model delegasi, (3) jadwal + cron, (4) ledger status task. Semua aturan tetap di blueprint; §12.13 tetap berlaku — jika file ini bertentangan dengan blueprint, **blueprint yang menang**.
 
 ---

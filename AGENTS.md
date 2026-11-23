@@ -1,6 +1,6 @@
 # AGENTS.md — Flash Loan Hunter
 
-> Provenance: turunan VERBATIM dari `upload/FLASH-LOAN-HUNTER-BLUEPRINT.md` v0.4 (2026-11-22), sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`, §7.4.
+> Provenance: turunan VERBATIM dari blueprint v0.4 (2026-11-22), sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`, §7.4 — salinan embed: `docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md`.
 > Blueprint adalah satu-satunya source of truth (§12.13). Perubahan aturan tetap dicatat di blueprint, bukan di file ini. File ini BUKAN permission system (lihat header §7.4).
 
 ## Status dan tujuan

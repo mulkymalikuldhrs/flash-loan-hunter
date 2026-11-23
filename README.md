@@ -128,7 +128,7 @@ Status per 2026-11-22: **skeleton terverifikasi** — `cargo build/test/clippy/f
 
 ## Navigasi blueprint
 
-Source of truth tunggal: [FLASH-LOAN-HUNTER-BLUEPRINT.md](../upload/FLASH-LOAN-HUNTER-BLUEPRINT.md) **v0.4** (2026-11-22) — sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`.
+Source of truth tunggal: [FLASH-LOAN-HUNTER-BLUEPRINT.md](docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md) **v0.4** (2026-11-22) — sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3` (salinan embed verbatim; identik dengan sumber owner).
 
 | Topik | Seksi |
 |---|---|
@@ -144,6 +144,18 @@ Source of truth tunggal: [FLASH-LOAN-HUNTER-BLUEPRINT.md](../upload/FLASH-LOAN-H
 | Changelog (entri kebijakan 0.1–0.4) | §22 |
 | Worklog | §23 |
 | TODO & keputusan kerja | §24 |
+
+## Ekosistem Dhaher Labs
+
+Flash Loan Hunter adalah salah satu proyek dalam portofolio ekosistem Dhaher Labs (Mulky Malikul Dhaher):
+
+| Proyek | Keterangan | Tautan |
+|---|---|---|
+| KUTA Ecosystem | Proyek ekosistem Dhaher Labs (mirror publik lintas platform) | [GitHub](https://github.com/mulkymalikuldhaher/kuta-ecosystem) · [GitLab](https://gitlab.com/mulkymalikuldhr/kuta-ecosystem) |
+| DhaherOS | Proyek OS Dhaher Labs (kontrol plane + operasi) | [GitLab](https://gitlab.com/mulkymalikuldhr/dhaheros) |
+| Flash Loan Hunter | Repositori ini — scanner kandidat transaksi atomik DeFi, fail-closed (skeleton v0.1.0) | repositori ini |
+
+Referensi lanskap (bukan afiliasi): [500 AI Agent Projects](https://github.com/ashishpatel26/500-AI-Agents-Projects) — koleksi kurasi publik 500 proyek AI agent, dipakai sebagai referensi pemetaan lanskap ekosistem AI-agent.
 
 ## Kredit (§21, verbatim)
 
