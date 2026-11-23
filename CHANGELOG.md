@@ -10,6 +10,7 @@ Format: Keep a Changelog (ringkas). Bahasa Indonesia.
 
 - Audit recheck penuh vs blueprint (sha256 terverifikasi identik): 0 temuan KRITIS. Perbaikan conformance: manifest release dilengkapi field §18.2 (commit sha, digest artefak, change record, konfigurasi non-secret, target chain "none", approver), narasi status WORK-PLAN disinkronkan, provenance §18.1 di 21 manifest member, marker [52] verbatim di AGENTS.md, navigasi README +§18/§22/§23/§24 dan koreksi L0–L4. Kill switch runtime (FR-13) tetap owner-gated.
 - Re-verifikasi gerbang penuh dari kondisi bersih (`cargo clean` → build/test/clippy/fmt `--offline`, toolchain 1.100.0 di-reinstall): hasil **identik** — 207 passed / 0 failed, clippy `-D warnings` bersih, fmt bersih, executor exit-2 by default, scanner reject-all fail-closed, greps kepatuhan R1–R10 bersih.
+- Persiapan publikasi mirror 5 remote per mandat pemilik 2026-11-23 (GitLab + GitHub user/org + Codeberg user/org): 5 remote bernama ditambah ke repo lokal (URL bersih, tanpa token) + scripts/push_flh.sh (create repo platform + deskripsi + topics, push main & tag v0.1.0, ls-remote verify; token hanya di memori, tanpa force-push). JUJUR: eksekusi push BELUM terjadi pada saat entri ini — kredensial platform (credentials/creds.txt) hilang dari sandbox dan repo platform belum ada (probe publik 404); push dijalankan begitu kredensial dipulihkan. Tanpa perubahan kode.
 
 ### Planned — BLOCKED menunggu keputusan owner (ADR)
 
