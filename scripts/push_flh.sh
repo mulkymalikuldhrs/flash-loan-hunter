@@ -171,13 +171,22 @@ codeberg_setup() {
 
 # ============ 4) PUSH ============
 push_one() {
-  local name="$1" url="$2" rc
+  local name="$1" url="$2" rc i
   echo "-- push $name ($BRANCH + $TAG) --"
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
-    timeout 240 git -C "$REPO_DIR" push "$url" "$BRANCH" "$TAG" > /tmp/flh_push.log 2>&1
-  rc=$?
-  scrub < /tmp/flh_push.log | tail -3
-  if [ "$rc" = "0" ]; then echo "   PUSH OK rc=0"; else echo "   PUSH FAIL rc=$rc"; fail=1; fi
+  for i in 1 2 3 4; do
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true \
+      timeout 240 git -C "$REPO_DIR" push "$url" "$BRANCH" "$TAG" > /tmp/flh_push.log 2>&1
+    rc=$?
+    if [ "$rc" = "0" ]; then
+      echo "   PUSH OK rc=0 (attempt $i)"
+      return 0
+    fi
+    scrub < /tmp/flh_push.log | tail -2
+    [ $i -lt 4 ] && sleep 40
+  done
+  echo "   PUSH FAIL rc=$rc (4 attempt)"
+  fail=1
+  return 1
 }
 
 push_all() {
