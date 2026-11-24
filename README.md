@@ -1,170 +1,140 @@
-# FLASH LOAN HUNTER
+<p align="center">
+  <img src="docs/diagrams/01-repository-map.png" width="880" alt="flash-loan-hunter: top-level repository map">
+</p>
 
-![Blueprint v0.4](https://img.shields.io/badge/blueprint-v0.4-243447) | ![status: skeleton — TIDAK live](https://img.shields.io/badge/status-skeleton%20%2F%20NOT%20live-C6866A) | ![rust 1.100.0 — gates verified](https://img.shields.io/badge/rust-1.100.0%20gates%20verified-3AAFA9) | ![license: TBD owner](https://img.shields.io/badge/license-TBD-lightgrey)
+<h1 align="center">flash-loan-hunter</h1>
 
-![banner — Flash Loan Hunter](docs/assets/banner.svg)
+<p align="center"><em>A Rust workspace for a multi-chain flash-loan candidate scanner, kept as a blueprint and skeleton.</em></p>
 
-*(Animasi di atas adalah SVG + SMIL tanpa JavaScript. Bila viewer tidak merender SMIL, gunakan fallback statis: [docs/assets/banner.png](docs/assets/banner.png).)*
+<p align="center">
+  <img alt="status: static inspection only" src="https://img.shields.io/badge/status-static%20inspection%20only-fbbf24">
+  <img alt="build: not run" src="https://img.shields.io/badge/build-not%20run-f87171">
+  <img alt="licence" src="https://img.shields.io/badge/licence-not%20declared-lightgrey">
+</p>
+
+**Kind:** Rust workspace  
+**Default branch:** `main` · **Branches:** 1 · **Files:** 70 · **Inspected:** 2026-11-24
 
 ---
 
-## Status — pernyataan jujur
+This README describes what is in the repository. It was written from a read-only inspection of the code on 2026-11-24. No build, test suite or deployment was run, and nothing here is a claim that the project works in production.
 
-> **Status: blueprint/rancangan saja.** Belum ada implementasi, audit, pengujian, deployment, atau transaksi live yang diklaim oleh repositori ini. *(verbatim dari blueprint v0.4 §20 — "README proyek (tertanam dalam source of truth)")*
+The same file is committed on every branch of this repository. Code differences between branches are not described here.
 
-- Dokumen ini **BUKAN** bukti bahwa bot sudah dibuat, dites, diaudit, atau menghasilkan profit (§12.1).
-- Verifikasi build (2026-11-22, integrator): cargo/rustc **1.100.0** (`~/.cargo/bin`) — gerbang penuh dijalankan dan **diulang dari kondisi bersih (`cargo clean`) dengan hasil identik**: `cargo build --offline` OK · `cargo test --offline` **207 passed / 0 failed** · `cargo clippy --all-targets -- -D warnings` bersih · `cargo fmt --check` bersih (bukti: docs/evidence/RELEASE-0.1.0.md).
-- Status build skeleton: **terverifikasi pada tingkat skeleton** — 21 paket (19 crate + 2 apps) kompilasi, 207 unit test lulus, 0 dependency eksternal (offline-buildable, ENV-04).
-- Yang TIDAK diklaim: tidak ada verifikasi on-chain, tidak ada endpoint live, tidak ada uji protokol nyata, tidak ada audit — semua tetap fail-closed (executor menolak jalan by default; scanner default policy = reject-all).
-- Tidak ada klaim profit, tidak ada endpoint live, tidak ada secret, dan tidak ada instruksi install/run di README ini — perintah install/run **sengaja tidak dicantumkan** sampai repo dan toolchain resmi ditetapkan (§20).
+## What this repository is
 
-## Deskripsi
+The tree contains a Cargo workspace with 28 Rust source files, a small documentation set and scripts. The project describes itself as a skeleton and explicitly not live.
 
-Flash Loan Hunter direncanakan sebagai **sistem multi-chain (EVM + Solana)** yang menemukan kandidat transaksi atomik DeFi, **mensimulasikan transaksi penuh**, dan **menolak** kandidat yang tidak memenuhi kebijakan net-profit dan batas risiko (fail-closed) — lalu, hanya setelah tahap validasi dan keputusan pendanaan/owner, dapat mengirim transaksi melalui signer yang dibatasi kebijakan (§3.1, §20).
+What is actually in the tree:
 
-**Pernyataan nilai yang dapat diuji** (§3.1, verbatim): *"Membantu mengidentifikasi dan mengevaluasi kandidat transaksi atomik dengan perhitungan biaya dan bukti simulasi yang dapat diaudit."* — **Bukan** "menghasilkan profit pasti".
+- Rust crates under `crates/` and binaries under `apps/`.
+- Cargo workspace manifest, toolchain pin and clippy/rustfmt configuration at the root.
+- Documentation under `docs/`, including an evidence note for release 0.1.0.
+- No deployment, key material or live transaction code is part of this README's scope.
 
-## Gambar cara kerja
+## Repository map
 
-![Cara kerja — Flash Loan Hunter](docs/assets/flow-diagram.png)
+![Top-level repository map](docs/diagrams/01-repository-map.png)
 
-Sumber interaktif: [docs/diagrams/flow-diagram.html](docs/diagrams/flow-diagram.html) — alur mengikuti blueprint §6.1 (diagram alur logis) + 11 komponen §6.3, layout phased vertical, termasuk panel AI Advisory Plane (read-only, tanpa jalur ke signer/key/submit) dan pita kill switch pada fase eksekusi.
-
-## Prinsip proyek (§20) + 10 larangan keras
-
-**Prinsip proyek** (ringkas dari §20): engine on-chain/off-chain dipisah sesuai model chain; Rust untuk service off-chain; protokol dan deployment diaktifkan satu per satu hanya setelah verifikasi; transaksi ditolak jika data/biaya/alamat tidak pasti; AI hanya advisory; signing terisolasi; tidak ada live operation tanpa pendanaan biaya, risk owner, test, review keamanan, dan persetujuan rilis.
-
-**10 larangan keras** (R1–R10, WORK-PLAN §1 — dirujuk, bukan diubah):
-
-| # | Larangan | Sumber blueprint |
-|---|---|---|
-| R1 | Tidak ada transaksi live; executor disabled by default; signer terpisah | §12.6, §7.1 L3-L4, §6.4 |
-| R2 | AI tidak boleh pegang key, pilih URL bebas, ubah policy, kirim transaksi; L4 DILARANG | §12.7, §7.1 |
-| R3 | Fee/premium tidak boleh hard-coded; fail-closed bila tidak diketahui | §12.4 |
-| R4 | Adapter nonaktif sampai deployment terverifikasi; status eksplisit `unsupported/documented/verified-onchain/staging-tested/production-approved` | §12.3, §17.1 I-1 |
-| R5 | Token nonstandar ditolak default; tidak ada venue otomatis baru | §12.10, §6.3.2 |
-| R6 | Tidak ada klaim "tanpa modal/tanpa biaya/bebas risiko"; profit-funded = replenishment saja | §12.5, §4.2, P-12 |
-| R7 | Setiap keputusan material → ADR + change record; tidak ada perubahan diam-diam | §12.12, §18.2 |
-| R8 | Sumber kebijakan tunggal = blueprint; artefak repo harus menunjuk versinya | §12.13, §18.1 |
-| R9 | Tidak ada secret di repo/log/prompt/artefak | §7.2, §17.2, AC-SEC |
-| R10 | Semua keputusan gate direkam untuk kandidat diterima MAUPUN ditolak | FR-10 |
-
-## Struktur repositori (target)
-
-Struktur target mengikuti blueprint §6.4 — **seluruh 21 paket sudah ada di disk dan terverifikasi build** (gerbang penuh 2026-11-22, lihat Status implementasi).
-
-```text
-flash-loan-hunter/
-├── Cargo.toml                    # workspace — skeleton FLH-02
-├── README.md
-├── CHANGELOG.md
-├── AGENTS.md                     # verbatim §7.4
-├── crates/                       # 19 crate (skeleton)
-│   ├── domain/                   # tipe uang, chain, token, candidate, policy result
-│   ├── registry/                 # deployment/token/venue allowlists + versioning
-│   ├── ingestion/                # event, polling, checkpoints, freshness
-│   ├── evm-engine/               # Alloy provider, nonce, gas, tx lifecycle
-│   ├── solana-engine/            # Solana client, accounts, instructions, blockhash
-│   ├── adapter-aave/
-│   ├── adapter-balancer/
-│   ├── adapter-uniswap-v2/
-│   ├── adapter-uniswap-v3/
-│   ├── adapter-kamino/
-│   ├── adapter-solend/           # nonaktif sampai deployment diverifikasi
-│   ├── simulator/                # simulasi transaksi penuh + stress
-│   ├── strategy/                 # discovery/route search deterministik
-│   ├── risk-policy/              # allowlists, limits, net-profit threshold, kill switch
-│   ├── signing-interface/        # abstraksi signing; tidak menyimpan key
-│   ├── broadcaster/              # RPC/relay adapter
-│   ├── reconciliation/           # receipt/signature, realized PnL
-│   ├── ai-advisory/              # provider config; no signing capability
-│   └── telemetry/                # traces, metrics, redacted logs
-├── apps/
-│   ├── scanner/                  # mode read-only
-│   └── executor/                 # disabled by default; policy-gated
-└── docs/
-    ├── decisions/                # ADR (ADR-001-012-DRAFT-PACK.md)
-    ├── evidence/                 # WORK-PLAN, SPEC-CONTRACT, RELEASE-TEMPLATE
-    ├── runbooks/                 # diisi FLH-20 (belum ada)
-    ├── protocol-registry/        # diisi FLH-01 lanjutan (belum ada)
-    ├── assets/                   # banner.svg + banner.png
-    └── diagrams/                 # flow-diagram.html (+ PNG)
+```
+.cargo
+.gitignore
+AGENTS.md
+CHANGELOG.md
+Cargo.lock
+Cargo.toml
+README.md
+apps
+clippy.toml
+crates
+docs
+rust-toolchain.toml
+rustfmt.toml
+scripts
 ```
 
-## Status implementasi
+## How to read the diagrams
 
-Status per 2026-11-22: **skeleton terverifikasi** — `cargo build/test/clippy/fmt --offline` lulus penuh (207 tests, 0 failed, 0 external dependency). Status ini = skeleton berfungsi pada fixture offline; BUKAN verifikasi protokol/on-chain (itu butuh ADR + bukti deployment).
+Each diagram is generated from the repository itself, so it shows what exists rather than what was planned.
 
-| Komponen | Status |
-|---|---|
-| crates/domain | skeleton verified — 22 tests |
-| crates/registry | skeleton verified — 9 tests |
-| crates/ingestion | skeleton verified — 7 tests |
-| crates/simulator | skeleton verified — 15 tests |
-| crates/strategy | skeleton verified — 10 tests |
-| crates/risk-policy | skeleton verified — 23 tests |
-| crates/signing-interface | skeleton verified — 11 tests |
-| crates/broadcaster | skeleton verified — 5 tests |
-| crates/reconciliation | skeleton verified — 8 tests |
-| crates/ai-advisory | skeleton verified — 20 tests |
-| crates/telemetry | skeleton verified — 7 tests |
-| crates/evm-engine | skeleton verified — 3 tests |
-| crates/solana-engine | skeleton verified — 3 tests |
-| crates/adapter-aave | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-balancer | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-uniswap-v2 | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-uniswap-v3 | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-kamino | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-solend | skeleton verified — 9 tests · **inactive** s/d verifikasi deployment |
-| apps/scanner | skeleton verified — 4 tests · default policy fail-closed (reject-all) |
-| apps/executor | skeleton verified — 5 tests · **disabled by default** (exit 2 tanpa config+enable) |
+### 1. Repository map
 
-## Roadmap, keputusan, kontrak
+![Repository map](docs/diagrams/01-repository-map.png)
 
-- **Roadmap / work breakdown (21 task FLH-01..FLH-21):** [docs/evidence/WORK-PLAN.md](docs/evidence/WORK-PLAN.md)
-- **Keputusan terbuka (ADR-001..012, status proposed):** [docs/decisions/ADR-001-012-DRAFT-PACK.md](docs/decisions/ADR-001-012-DRAFT-PACK.md)
-- **Kontrak API antar-crate:** [docs/evidence/SPEC-CONTRACT.md](docs/evidence/SPEC-CONTRACT.md)
-- **Template release manifest (§18.2):** [docs/evidence/RELEASE-TEMPLATE.md](docs/evidence/RELEASE-TEMPLATE.md)
+The top-level entries of the default branch, split into directories and files.
 
-## Navigasi blueprint
+### 2. Code and file mix
 
-Source of truth tunggal: [FLASH-LOAN-HUNTER-BLUEPRINT.md](docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md) **v0.4** (2026-11-22) — sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3` (salinan embed verbatim; identik dengan sumber owner).
+![Code and file mix](docs/diagrams/02-file-mix.png)
 
-| Topik | Seksi |
-|---|---|
-| PRD (persyaratan produk) | §3 |
-| Economics & strategi berbasis bukti | §4 |
-| Matriks protokol | §5 |
-| Arsitektur (alur §6.1, komponen §6.3, workspace §6.4) | §6 |
-| AI policy (otonomi, L0–L4) | §7 |
-| Threat model | §8 |
-| Release gates & acceptance criteria | §10 dan §19 |
-| Rules & tata kelola source of truth | §12 |
-| Dokumentasi, operasi & change control | §18 |
-| Changelog (entri kebijakan 0.1–0.4) | §22 |
-| Worklog | §23 |
-| TODO & keputusan kerja | §24 |
+Counts by file extension. This shows which languages dominate the tree; it says nothing about code quality.
 
-## Ekosistem Dhaher Labs
+### 3. Entry points and commands
 
-Flash Loan Hunter adalah salah satu proyek dalam portofolio ekosistem Dhaher Labs (Mulky Malikul Dhaher):
+![Entry points and commands](docs/diagrams/03-entry-points.png)
 
-| Proyek | Keterangan | Tautan |
-|---|---|---|
-| KUTA Ecosystem | Proyek ekosistem Dhaher Labs (mirror publik lintas platform) | [GitHub](https://github.com/mulkymalikuldhaher/kuta-ecosystem) · [GitLab](https://gitlab.com/mulkymalikuldhr/kuta-ecosystem) |
-| DhaherOS | Proyek OS Dhaher Labs (kontrol plane + operasi) | [GitLab](https://gitlab.com/mulkymalikuldhr/dhaheros) |
-| Flash Loan Hunter | Repositori ini — scanner kandidat transaksi atomik DeFi, fail-closed (skeleton v0.1.0) | repositori ini |
+Commands declared in `package.json` (if any) and the build or runtime files found at the repository root. These commands were read, not executed.
 
-Referensi lanskap (bukan afiliasi): [500 AI Agent Projects](https://github.com/ashishpatel26/500-AI-Agents-Projects) — koleksi kurasi publik 500 proyek AI agent, dipakai sebagai referensi pemetaan lanskap ekosistem AI-agent.
+### 4. Declared dependencies
 
-## Kredit (§21, verbatim)
+![Declared dependencies](docs/diagrams/04-dependencies.png)
 
-Mulky Malikul Dhaher | mulkymalikuldhr@mail.com | Dhaher Labs | dhaher-labs@email.com
+Package dependencies listed in the manifest. Only the manifest was read; no service was contacted.
 
-## Lisensi
+### 5. Configuration surface
 
-LicenseRef-TBD — keputusan owner menunggu; seluruh hak cipta (c) 2026 Dhaher Labs s/d keputusan lisensi.
+![Configuration surface](docs/diagrams/05-configuration.png)
 
-## Keyword
+Variable names found in `.env.example`, if the repository has one. Values are never shown or copied.
 
-defi · flash-loan · arbitrage · mev · rust · solana · evm · simulation · risk-management · audit
+### 6. What was checked
+
+![What was checked](docs/diagrams/06-verification.png)
+
+The exact inspection performed for this README.
+
+## Quick start
+
+There is no npm manifest in this repository. The commands below come from the files in the tree:
+
+```bash
+cargo build
+cargo test
+```
+
+These commands were not run while writing this README. If a step fails, the failure is real and not documented here.
+
+## Configuration
+
+The repository documents its configuration in `docs/`. No default RPC keys are committed.
+
+No `.env.example` file is present, so no variable names are listed.
+
+## What was checked
+
+| Check | How | Result |
+| --- | --- | --- |
+| Repository tree | Shallow clone of `main`, file walk | 70 files |
+| Manifest | `package.json` parsed | no npm manifest |
+| Tests | Files matching test paths or `.test`/`.spec` | 0 files, not executed |
+| CI | Workflow files at the root | none |
+| Docker | Dockerfile or Compose at the root | absent |
+| Python | `pyproject.toml` or `requirements.txt` | absent |
+| Rust | `Cargo.toml` | present |
+| Build | Any build command | **not run** |
+| Tests | Any test command | **not run** |
+| Deploy | Any deployment | **not checked** |
+
+## Not verified
+
+- The project's own status line says skeleton / not live; this README does not upgrade that.
+- No audit, deployment or profitable transaction is claimed here.
+- Tests were not executed while writing this README.
+- The number of branches is 1; every branch receives this same README, so branch-specific behaviour is out of scope.
+- No diagram in this repository is a measurement of runtime behaviour.
+
+## Licence and credit
+
+No licence file is present in the tree. Do not assume a licence that is not stated.
+
+© 2026 Mulky Malikul Dhaher · [mulkymalikuldh@mail.com](mailto:mulkymalikuldh@mail.com)
