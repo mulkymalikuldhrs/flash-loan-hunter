@@ -11,8 +11,10 @@
 //! - Panggil `should_start(cfg_present, enable_flag, kill_engaged)`.
 //! - Saat menolak: cetak `EXECUTOR REFUSED: <alasan> (blueprint §6.4 disabled-by-default)`
 //!   lalu keluar dengan exit code 2.
-//! - Saat diizinkan: skeleton tetap TIDAK melakukan apa pun — tidak ada signing/submission
-//!   yang diimplementasikan (§8.1); keluar 0 dengan catatan eksplisit.
+//! - Saat diizinkan tanpa `--live`: keluar 0 dengan catatan eksplisit.
+//! - Saat diizinkan dengan `--live`: loop `runner::run_live` berjalan — gate, bentuk
+//!   transaksi EIP-1559, tanda tangan lewat bridge proses terpisah (§8.1), kirim,
+//!   receipt, ledger. Default `FLH_DRY_RUN=1` (tidak menandatangani).
 //!
 //! Mode `--preflight`: mencetak checklist pra-aktivasi live (14 pemeriksaan) dan keluar 0
 //! hanya bila SEMUA lulus; selain itu exit 2. Preflight tidak menandatangani, tidak
@@ -144,8 +146,21 @@ fn main() {
                 );
                 std::process::exit(2);
             }
+            if args.iter().any(|a| a == "--live") {
+                let (cfg, config_ok) = load_config();
+                let code = match (cfg, config_ok) {
+                    (Some(cfg), true) => {
+                        flh_executor::runner::run_live(&cfg, &kill, kill_configured)
+                    }
+                    _ => {
+                        println!("LIVE REFUSED: config live tidak terbaca (fail-closed).");
+                        2
+                    }
+                };
+                std::process::exit(code);
+            }
             println!(
-                "EXECUTOR START PERMITTED (readiness gate only): tidak ada signing/submission yang diimplementasikan — keluar tanpa aksi (blueprint §6.4, §8.1)."
+                "EXECUTOR START PERMITTED (readiness gate only): jalankan `--live` untuk loop eksekusi; tanpa itu keluar tanpa aksi (blueprint §6.4, §8.1)."
             );
         }
         Err(reason) => {

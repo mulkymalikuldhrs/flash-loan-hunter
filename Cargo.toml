@@ -37,6 +37,7 @@ members = [
     "crates/reconciliation",
     "crates/ai-advisory",
     "crates/telemetry",
+    "crates/live",
     "apps/scanner",
     "apps/executor",
 ]
@@ -71,6 +72,7 @@ flh-broadcaster = { path = "crates/broadcaster" }
 flh-reconciliation = { path = "crates/reconciliation" }
 flh-ai-advisory = { path = "crates/ai-advisory" }
 flh-telemetry = { path = "crates/telemetry" }
+flh-live = { path = "crates/live" }
 flh-scanner = { path = "apps/scanner" }
 flh-executor = { path = "apps/executor" }
 

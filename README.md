@@ -9,7 +9,7 @@
 <p align="center">
   <img alt="status: offline verified" src="https://img.shields.io/badge/status-offline%20verified-22c55e">
   <img alt="tests: 232 passed" src="https://img.shields.io/badge/tests-232%20passed-22c55e">
-  <img alt="live trading: not implemented" src="https://img.shields.io/badge/live%20trading-not%20implemented-f87171">
+  <img alt="live path: gated, dry-run by default" src="https://img.shields.io/badge/live%20path-gated%2C%20dry--run%20default-fbbf24">
 </p>
 
 **Kind:** Rust workspace  
@@ -37,7 +37,9 @@ What is actually in the tree:
 - Documentation under `docs/`, with one consolidated evidence document
   ([`docs/EVIDENCE.md`](docs/EVIDENCE.md)) covering the work plan, the 0.1.0 release record and live
   readiness.
-- No deployment, key material or live transaction code.
+- A gated live path (`apps/executor --live` + `crates/live` + `tools/flh-bridge`)
+  that builds EIP-1559 transactions and delegates RPC and signing to a separate
+  bridge process; dry-run is the default and no key material lives here.
 
 ## Repository map
 

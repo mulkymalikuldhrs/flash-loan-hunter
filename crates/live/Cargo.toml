@@ -1,0 +1,11 @@
+# Provenance: FLASH-LOAN-HUNTER-BLUEPRINT.md v0.4 sha256 993903aa... (§6.3.8, §6.3.9, FR-08, FR-09)
+[package]
+name = "flh-live"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+
+[dependencies]
+flh-domain = { workspace = true }
+flh-risk-policy = { workspace = true }
