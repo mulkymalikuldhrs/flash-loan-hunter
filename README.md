@@ -4,33 +4,40 @@
 
 <h1 align="center">flash-loan-hunter</h1>
 
-<p align="center"><em>A Rust workspace for a multi-chain flash-loan candidate scanner, kept as a blueprint and skeleton.</em></p>
+<p align="center"><em>A Rust workspace for a multi-chain flash-loan candidate scanner, with a policy-gated executor that is disabled by default.</em></p>
 
 <p align="center">
-  <img alt="status: static inspection only" src="https://img.shields.io/badge/status-static%20inspection%20only-fbbf24">
-  <img alt="build: not run" src="https://img.shields.io/badge/build-not%20run-f87171">
-  <img alt="licence" src="https://img.shields.io/badge/licence-not%20declared-lightgrey">
+  <img alt="status: offline verified" src="https://img.shields.io/badge/status-offline%20verified-22c55e">
+  <img alt="tests: 232 passed" src="https://img.shields.io/badge/tests-232%20passed-22c55e">
+  <img alt="live trading: not implemented" src="https://img.shields.io/badge/live%20trading-not%20implemented-f87171">
 </p>
 
 **Kind:** Rust workspace  
-**Default branch:** `main` · **Branches:** 1 · **Files:** 70 · **Inspected:** 2026-11-24
+**Default branch:** `main` · **Branches:** 1 · **Files:** 76 · **Verified:** 2026-11-25
 
 ---
 
-This README describes what is in the repository. It was written from a read-only inspection of the code on 2026-11-24. No build, test suite or deployment was run, and nothing here is a claim that the project works in production.
+This README describes what is in the repository. The build, tests, clippy and rustfmt were run
+offline on 2026-11-25 with `cargo`/`rustc` 1.100.0; the exact results are listed under
+[What was checked](#what-was-checked). Nothing here claims that the project can trade, is audited,
+or is profitable.
 
-The same file is committed on every branch of this repository. Code differences between branches are not described here.
+The same file is committed on every branch of this repository. Code differences between branches
+are not described here.
 
 ## What this repository is
 
-The tree contains a Cargo workspace with 28 Rust source files, a small documentation set and scripts. The project describes itself as a skeleton and explicitly not live.
+The tree contains a Cargo workspace with 30 Rust source files, a documentation set and scripts.
+The project describes itself as a skeleton and explicitly not live.
 
 What is actually in the tree:
 
 - Rust crates under `crates/` and binaries under `apps/`.
 - Cargo workspace manifest, toolchain pin and clippy/rustfmt configuration at the root.
-- Documentation under `docs/`, including an evidence note for release 0.1.0.
-- No deployment, key material or live transaction code is part of this README's scope.
+- Documentation under `docs/`, with one consolidated evidence document
+  ([`docs/EVIDENCE.md`](docs/EVIDENCE.md)) covering the work plan, the 0.1.0 release record and live
+  readiness.
+- No deployment, key material or live transaction code.
 
 ## Repository map
 
@@ -55,7 +62,8 @@ scripts
 
 ## How to read the diagrams
 
-Each diagram is generated from the repository itself, so it shows what exists rather than what was planned.
+Each diagram is generated from the repository itself, so it shows what exists rather than what was
+planned.
 
 ### 1. Repository map
 
@@ -67,13 +75,15 @@ The top-level entries of the default branch, split into directories and files.
 
 ![Code and file mix](docs/diagrams/02-file-mix.png)
 
-Counts by file extension. This shows which languages dominate the tree; it says nothing about code quality.
+Counts by file extension. This shows which languages dominate the tree; it says nothing about code
+quality.
 
 ### 3. Entry points and commands
 
 ![Entry points and commands](docs/diagrams/03-entry-points.png)
 
-Commands declared in `package.json` (if any) and the build or runtime files found at the repository root. These commands were read, not executed.
+Commands declared in `package.json` (if any) and the build or runtime files found at the repository
+root.
 
 ### 4. Declared dependencies
 
@@ -91,46 +101,74 @@ Variable names found in `.env.example`, if the repository has one. Values are ne
 
 ![What was checked](docs/diagrams/06-verification.png)
 
-The exact inspection performed for this README.
+The inspection performed for this README.
 
 ## Quick start
 
-There is no npm manifest in this repository. The commands below come from the files in the tree:
+There is no npm manifest in this repository. The commands below were run for this README:
 
 ```bash
-cargo build
-cargo test
+cargo test --offline          # 232 passed, 0 failed
+cargo clippy --offline --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo run --offline -p flh-executor              # exits 2 (refused by default)
+cargo run --offline -p flh-executor -- --preflight   # live activation checklist
 ```
 
-These commands were not run while writing this README. If a step fails, the failure is real and not documented here.
+The workspace has **zero external dependencies**, so every command works without network access.
 
 ## Configuration
 
-The repository documents its configuration in `docs/`. No default RPC keys are committed.
+Configuration is read from the environment and from a plain `key = value` file. Values are never
+printed by the binaries.
 
-No `.env.example` file is present, so no variable names are listed.
+| Variable | Meaning |
+| --- | --- |
+| `FLH_EXECUTOR_CONFIG` | Path to the operator config file (limits, approval, signer, RPC allowlist) |
+| `FLH_EXECUTOR_ENABLE` | Explicit activation flag (`1`/`true`/`yes`/`on`) |
+| `FLH_KILL_SWITCH` | Path to the kill-switch control file (FR-13) |
+
+The executor starts only when all three are satisfied. Without `FLH_KILL_SWITCH` it refuses even if
+the config and flag are present. Kill-switch file states:
+
+```
+engaged <reason>                  # all decisions rejected
+disengaged <approver note>        # note required (FR-10)
+```
+
+An empty, unreadable or unrecognised control file counts as **engaged**. `--preflight` prints a
+14-item checklist and exits `0` only when every item passes; otherwise it exits `2`.
+
+Running the project is described in [`docs/EVIDENCE.md`](docs/EVIDENCE.md), which also lists the
+decisions the owner must supply before any live operation.
 
 ## What was checked
 
 | Check | How | Result |
 | --- | --- | --- |
-| Repository tree | Shallow clone of `main`, file walk | 70 files |
-| Manifest | `package.json` parsed | no npm manifest |
-| Tests | Files matching test paths or `.test`/`.spec` | 0 files, not executed |
+| Repository tree | File walk of `main` | 76 files |
+| Manifest | `Cargo.toml` parsed | Rust workspace, 19 crates + 2 apps |
+| External dependencies | `Cargo.lock` inspected | 0 (21 `flh-*` packages only) |
+| Build + tests | `cargo test --offline` | **232 passed, 0 failed** |
+| Lint | `cargo clippy --offline --all-targets -- -D warnings` | clean |
+| Formatting | `cargo fmt --all -- --check` | clean |
+| Executor default | run without environment | `EXECUTOR REFUSED: disabled-by-default`, exit 2 |
+| Executor preflight | `--preflight` without config | `NOT READY — 14 checks failed`, exit 2 |
+| Executor preflight | `--preflight` with complete config | `READY`, exit 0 |
+| Kill switch | `engaged` / `disengaged` control file | refused / permitted as specified |
 | CI | Workflow files at the root | none |
 | Docker | Dockerfile or Compose at the root | absent |
 | Python | `pyproject.toml` or `requirements.txt` | absent |
-| Rust | `Cargo.toml` | present |
-| Build | Any build command | **not run** |
-| Tests | Any test command | **not run** |
-| Deploy | Any deployment | **not checked** |
+| Deploy | Any deployment | **not run** |
 
 ## Not verified
 
-- The project's own status line says skeleton / not live; this README does not upgrade that.
-- No audit, deployment or profitable transaction is claimed here.
-- Tests were not executed while writing this README.
-- The number of branches is 1; every branch receives this same README, so branch-specific behaviour is out of scope.
+- No chain, RPC endpoint, signer or transaction was contacted; no key material exists in the tree.
+- Signing and broadcasting are **not implemented**. `NoopSigner` always refuses and the only
+  broadcaster is an in-memory mock.
+- No audit, deployment, on-chain verification or profitable transaction is claimed.
+- Adapter status for every protocol remains `Unsupported` until an ADR and deployment verification
+  exist.
 - No diagram in this repository is a measurement of runtime behaviour.
 
 ## Licence and credit

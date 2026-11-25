@@ -69,6 +69,10 @@ dependencies = [
 [[package]]
 name = "flh-executor"
 version = "0.1.0"
+dependencies = [
+ "flh-domain",
+ "flh-risk-policy",
+]
 
 [[package]]
 name = "flh-ingestion"

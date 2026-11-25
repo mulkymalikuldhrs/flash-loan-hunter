@@ -4,6 +4,29 @@ Format: Keep a Changelog (ringkas). Bahasa Indonesia.
 
 **Ruang lingkup changelog:** file ini HANYA melacak artefak repositori. Kebijakan changelog proyek tetap pada blueprint v0.4 §22 (entri 0.1–0.4) — source of truth tunggal per §12.13. Entri di bawah tidak mengubah kebijakan blueprint dan tidak membuat aturan baru (R8).
 
+## [0.2.0] - 2026-11-25
+
+### Added
+
+- Gate kesiapan live di `flh-executor`: parser konfigurasi operator (`--preflight`, 14 pemeriksaan) + `FLH_KILL_SWITCH` sebagai sumber kontrol kill switch runtime (FR-13) yang sebelumnya belum tersambung.
+- `DailyLossBudget` menegakkan `daily_loss_limit` (rollover harian UTC) dan `slippage_bps`/`within_slippage` menegakkan `max_slippage_bps` — dua limit yang pada 0.1.0 dinyatakan "ditegakkan di luar gate".
+- `IdempotencyGuard` di `flh-broadcaster`: payload identik yang dikirim ulang → `SubError::Duplicate(id pertama)` (FR-09).
+- `docs/EVIDENCE.md`: konsolidasi rencana kerja, rilis 0.1.0, template release §18.2, dan kesiapan live menjadi satu dokumen.
+
+### Changed
+
+- `docs/evidence/WORK-PLAN.md`, `RELEASE-0.1.0.md`, dan `RELEASE-TEMPLATE.md` dilebur **verbatim** ke `docs/EVIDENCE.md` (isi tidak hilang); `docs/evidence/SPEC-CONTRACT.md` tetap di tempatnya karena dirujuk 15 file sumber.
+- `apps/executor` menambah path-dependency workspace `flh-domain` + `flh-risk-policy`; `Cargo.lock` diperbarui dan tetap **0 dependency eksternal**.
+
+### Verified
+
+- `cargo test --offline` = **232 passed / 0 failed** (207 baseline + 25 baru); clippy `-D warnings` bersih; `cargo fmt --check` bersih.
+- Perilaku executor terverifikasi 6 kasus: default exit 2, enable tanpa kontrol kill exit 2, kill engaged exit 2, kill disengaged exit 0, preflight NOT READY exit 2, preflight READY exit 0.
+
+### Not changed
+
+- Tidak ada signing, broadcast, key, endpoint jaringan, atau perubahan angka ambang/kebijakan risiko. R1 dan R9 tetap berlaku.
+
 ## [Unreleased]
 
 ### Evidence (tanpa perubahan kode)
@@ -23,9 +46,9 @@ Format: Keep a Changelog (ringkas). Bahasa Indonesia.
 
 ### Added
 
-- Paket perencanaan: `docs/evidence/WORK-PLAN.md` (work breakdown 21 task + ledger), `docs/decisions/ADR-001-012-DRAFT-PACK.md` (12 keputusan terbuka, status proposed), `docs/evidence/SPEC-CONTRACT.md` (kontrak API antar-crate), `AGENTS.md` (verbatim §7.4).
-- Workspace skeleton 19 crate + 2 apps (FLH-02) per struktur §6.4 — status build: **terverifikasi** (gerbang penuh `--offline` lulus; bukti: [docs/evidence/RELEASE-0.1.0.md](docs/evidence/RELEASE-0.1.0.md)).
-- Dokumentasi & aset: `README.md`, `docs/assets/banner.svg` + `docs/assets/banner.png` (banner animasi SMIL + fallback statis), `docs/diagrams/flow-diagram.html` + `docs/assets/flow-diagram.png` (diagram alur §6.1/§6.3), `docs/evidence/RELEASE-TEMPLATE.md` (template release manifest §18.2).
+- Paket perencanaan: work breakdown 21 task + ledger (kini `docs/EVIDENCE.md` §2), `docs/decisions/ADR-001-012-DRAFT-PACK.md` (12 keputusan terbuka, status proposed), `docs/evidence/SPEC-CONTRACT.md` (kontrak API antar-crate), `AGENTS.md` (verbatim §7.4).
+- Workspace skeleton 19 crate + 2 apps (FLH-02) per struktur §6.4 — status build: **terverifikasi** (gerbang penuh `--offline` lulus; bukti: [docs/EVIDENCE.md](docs/EVIDENCE.md) §3).
+- Dokumentasi & aset: `README.md`, `docs/assets/banner.svg` + `docs/assets/banner.png` (banner animasi SMIL + fallback statis), `docs/diagrams/flow-diagram.html` + `docs/assets/flow-diagram.png` (diagram alur §6.1/§6.3), template release manifest §18.2 (kini `docs/EVIDENCE.md` §4).
 - Cron konsolidasi (ENV-02, kuota cron terbatas): `flh-driver-6h` (driver task), `flh-audit-daily` (audit kepatuhan R1–R10), `flh-progress-daily` (digest progres).
 
 ### Catatan kejujuran

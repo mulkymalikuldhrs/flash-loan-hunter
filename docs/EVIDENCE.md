@@ -1,3 +1,158 @@
+# FLH — Evidence tunggal (rencana, rilis, kesiapan live)
+
+**Status:** dokumen bukti konsolidasi, 2026-11-25.
+**Provenance:** blueprint v0.4 (sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`).
+Blue print tetap source of truth tunggal (§12.13); dokumen ini tidak membuat aturan baru dan tidak
+mengubah kebijakan risiko. Isi bagian 2–4 dipindahkan **verbatim** dari file asalnya agar tidak ada
+informasi yang hilang.
+
+**Peta dokumen setelah konsolidasi:**
+
+| Dokumen | Isi |
+|---|---|
+| `docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md` | Source of truth (verbatim, hash-pinned) |
+| `docs/evidence/SPEC-CONTRACT.md` | Kontrak API antar-crate (dirujuk 15 file sumber) |
+| `docs/decisions/ADR-001-012-DRAFT-PACK.md` | 12 keputusan terbuka (status proposed) |
+| `docs/EVIDENCE.md` | **Dokumen ini** — rencana kerja, rilis 0.1.0, kesiapan live |
+
+---
+
+## 1. Kesiapan live (live readiness)
+
+# Live readiness — apa yang sudah ditegakkan, apa yang belum
+
+**Tanggal:** 2026-11-25 · **Provenance:** blueprint v0.4 (`993903aa…`) §6.4, §7.1, §8, §10, §12.4, FR-07/09/13.
+**Status:** gate kesiapan live **terimplementasi dan terverifikasi offline**. Eksekusi live (signing +
+broadcast) **TIDAK ada di repo ini** dan tidak boleh diklaim ada (R1, §8.1).
+
+Dokumen ini menggantikan catatan "kill switch runtime belum tersambung" pada `apps/executor/src/main.rs`
+versi 0.1.0 dan mengisi dua limit yang sebelumnya dinyatakan "ditegakkan di luar gate".
+
+## 1. Ringkasan status
+
+| Komponen | Status | Bukti |
+|---|---|---|
+| Kill switch runtime (FR-13) | **Tersambung** — sumber file `FLH_KILL_SWITCH`, fail-closed | `apps/executor/src/guard.rs` (`kill_switch_from_control`), 4 unit test |
+| Limit kerugian harian (`daily_loss_limit`) | **Ditegakkan** — budget harian UTC, rollover otomatis | `DailyLossBudget`, 4 unit test |
+| Batas slippage (`max_slippage_bps`) | **Ditegakkan** — basis poin fixed-point, decimals mismatch ditolak | `slippage_bps` / `within_slippage`, 2 unit test |
+| Penekan submission duplikat (FR-09) | **Tersedia** sebagai pembungkus broadcaster | `crates/broadcaster` (`IdempotencyGuard`), 3 unit test |
+| Konfigurasi live bertipe (limit, approval, signer, RPC) | **Tersedia** — parser strict, tanpa echo nilai | `apps/executor/src/config.rs`, 8 unit test |
+| Checklist pra-aktivasi (`--preflight`) | **Tersedia** — 14 pemeriksaan, exit 0 hanya bila semua lulus | `guard::preflight`, 5 unit test |
+| Signing transaksi | **Tidak ada** — `NoopSigner` selalu menolak (§8.1) | `crates/signing-interface` |
+| Broadcast on-chain | **Tidak ada** — hanya `MockBroadcaster`, tanpa jaringan | `crates/broadcaster` |
+| Ingesti RPC live | **Tidak ada** — fixture/replay offline saja (ENV-03) | `crates/ingestion` |
+| Adapter protokol pilot | **BLOCKED** — menunggu ADR-002/003 + verifikasi deployment | `docs/decisions/ADR-001-012-DRAFT-PACK.md` |
+| Audit/audit pihak ketiga | **Belum ada** | — |
+
+Kesimpulan jujur: repo ini **siap sebagai gate dan rangka kerja**, belum siap sebagai bot trading
+live. Jarak yang tersisa bukan kode di repo ini, melainkan keputusan owner + komponen di luar repo
+(§4).
+
+## 2. Perubahan yang ditegakkan
+
+### 2.1 Kill switch sebagai kontrol runtime
+
+Sebelumnya `main.rs` menulis `let kill_engaged = false;` dengan catatan bahwa integrator wajib
+menyambungkan kontrol kill sebelum aktivasi apa pun. Sekarang:
+
+- Path diambil dari `FLH_KILL_SWITCH`.
+- Isi file: baris pertama non-komentar.
+  - `disengaged <catatan approver>` → tidak engaged; catatan wajib (FR-10).
+  - `engaged [alasan]` → engaged.
+  - kosong, tidak dikenal, atau `disengaged` tanpa catatan → **engaged** (fail-closed).
+- File hilang/tidak terbaca → engaged.
+- Tanpa `FLH_KILL_SWITCH`, executor menolak aktivasi (`kill switch control not configured`),
+  walau config dan flag enable ada.
+
+Isi file kontrol tidak pernah dicetak atau disalin ke alasan (R9).
+
+### 2.2 Budget kerugian harian
+
+`DailyLossBudget` mencatat kerugian nyata (termasuk kegagalan yang tetap berbiaya, P-03) dan menolak
+begitu akumulasi melewati `daily_loss_limit`. Limit berasal dari konfigurasi operator, bukan dari
+kode (§12.4). Rollover per hari UTC; `decimals` limit dan nilai kerugian wajib sama.
+
+### 2.3 Batas slippage
+
+`slippage_bps(expected_out, min_out)` menghitung slippage dari nilai fixed-point `RouteLeg::min_out`
+dan `within_slippage` membandingkannya dengan `max_slippage_bps`. Input tidak masuk akal
+(`min_out > expected_out`, `expected_out == 0`, `decimals` berbeda) ditolak.
+
+### 2.4 Penekan submission duplikat
+
+`IdempotencyGuard<S: Submission>` membungkus broadcaster dan mengembalikan
+`SubError::Duplicate(id_pertama)` untuk payload yang sama. Hash internal FNV-1a 64-bit hanya untuk
+penekan duplikat satu proses, bukan pengganti hash kriptografis.
+
+## 3. Cara memakai
+
+```bash
+# 1. Tulis konfigurasi operator (nilai contoh BUKAN rekomendasi)
+cat > live.conf <<'EOF'
+policy.enabled = true
+policy.min_net_profit = 1000000:6
+policy.max_gas_or_compute = 2000000:6
+policy.daily_loss_limit = 100000000:6
+policy.max_slippage_bps = 50
+policy.freshness_limit_ms = 2000
+live.approval_id = ADR-XXX
+live.approval_expires_ms = 4102444800000
+live.signer_endpoint = unix:///run/flh-signer.sock
+live.rpc_endpoint_id = allowlist-id
+EOF
+
+# 2. Tulis kontrol kill switch
+printf 'disengaged <catatan approver>\n' > kill.txt
+
+# 3. Periksa checklist (exit 0 hanya bila 14/14 lulus)
+FLH_EXECUTOR_CONFIG=live.conf FLH_EXECUTOR_ENABLE=1 \
+FLH_KILL_SWITCH=kill.txt cargo run --offline -p flh-executor -- --preflight
+
+# 4. Gate start (tetap tanpa signing/broadcast)
+FLH_EXECUTOR_CONFIG=live.conf FLH_EXECUTOR_ENABLE=1 \
+FLH_KILL_SWITCH=kill.txt cargo run --offline -p flh-executor
+```
+
+Kode keluar: `0` = gate mengizinkan (tetap tanpa aksi live), `2` = ditolak (fail-closed).
+
+## 4. Yang harus disediakan owner sebelum trading live
+
+Semua item di bawah **tidak** dapat dipenuhi dari dalam repo ini dan tidak diisi oleh agen:
+
+1. **ADR** untuk chain, venue, strategi pilot, angka ambang, dan pemilik risiko (§13).
+2. **Signer proses terpisah** yang memegang key; repo ini tidak memuat key dan tidak boleh memuatnya
+   (§8.1, R9).
+3. **Endpoint RPC allowlist** (ID, bukan URL bebas).
+4. **Pendanaan fee** dan batas kerugian yang disetujui.
+5. **Adapter pilot terverifikasi** (status `verified-onchain`/`staging-tested`), bukan `Unsupported`.
+6. **Audit** dan **canary/approval manusia** sesuai §10.
+7. **Kewajiban hukum/pajak** di yurisdiksi operator.
+8. **Dependency keputusan** bila ingin signing/broadcast nyata di dalam Rust: saat ini workspace
+   zero-dependency (ENV-04) sehingga client EVM/Solana memerlukan ADR dependency + akses crates.io.
+
+Sampai kedelapan item itu ada, pernyataan yang benar adalah: **gate siap, eksekusi live belum ada.**
+
+## 5. Bukti verifikasi (2026-11-25)
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --offline` | **232 passed / 0 failed** (207 baseline + 25 baru) |
+| `cargo clippy --offline --all-targets -- -D warnings` | bersih |
+| `cargo fmt --all -- --check` | bersih |
+| Dependency eksternal | **0** (`Cargo.lock` tetap 21 paket `flh-*`) |
+| Default tanpa env | `EXECUTOR REFUSED: disabled-by-default` → exit 2 |
+| Config + enable tanpa kontrol kill | `EXECUTOR REFUSED: kill switch control not configured` → exit 2 |
+| Kill switch `engaged` | `EXECUTOR REFUSED: kill switch engaged (FR-13)` → exit 2 |
+| Kill switch `disengaged` + config lengkap | `EXECUTOR START PERMITTED (readiness gate only)` → exit 0 |
+| `--preflight` tanpa env | `NOT READY — 14 pemeriksaan gagal` → exit 2 |
+| `--preflight` dengan config lengkap | `READY` → exit 0 |
+
+Tidak ada transaksi, key, atau panggilan jaringan yang dijalankan pada verifikasi ini.
+
+---
+
+## 2. Work plan (verbatim dari docs/evidence/WORK-PLAN.md)
+
 # FLASH LOAN HUNTER — Work Plan Pelaksanaan Pembangunan
 
 **Status:** Paket perencanaan implementasi. File ini **BUKAN** source of truth dan **tidak mendefinisikan kebijakan baru**.
@@ -173,3 +328,129 @@ Semua item P0 Blocked §24 + 12 keputusan terbuka §13 → lihat `docs/decisions
 ## 11. Catatan kepatuhan §12.13
 
 Blueprint menetapkan dirinya sebagai satu-satunya sumber rancangan/README/changelog/worklog/TODO. File ini hanya work breakdown + ledger eksekusi yang **menunjuk** blueprint (semua kolom Trace mengacu seksi blueprint) dan tidak membuat kebijakan apa pun — sehingga sah menurut §18.1. Usulan entri worklog/changelog di blueprint (mis. catatan "perencanaan pelaksanaan disiapkan") **ditunda** sampai owner menyetujui ADR pack, agar tidak ada perubahan source of truth tanpa change record (R7).
+
+---
+
+## 3. Release 0.1.0 (verbatim dari docs/evidence/RELEASE-0.1.0.md)
+
+# RELEASE v0.1.0 — Manifest (pola §18.2)
+
+**Tanggal:** 2026-11-22 · **Status: skeleton release — TIDAK untuk operasi live.** Executor disabled by default; scanner policy default reject-all; tidak ada endpoint live; tidak ada key; tidak ada klaim profit/audit/on-chain.
+
+| Field §18.2 | Nilai |
+|---|---|
+| Tag | `v0.1.0` (annotated) |
+| Commit | `c9b83c61e29572e97ac0d6e059e02c87b5bdaa6b` (pinned pada tag; commit setelah tag hanya revisi dokumentasi) |
+| Scope | Paket perencanaan (WORK-PLAN, ADR-001..012 draft, SPEC-CONTRACT, AGENTS.md) + workspace skeleton 19 crate + 2 apps + dokumentasi/assets |
+| Toolchain | rustc/cargo **1.100.0** (`rust-toolchain.toml` channel=stable — pin versi eksak dijadwalkan FLH-V1) |
+| Dependency lock | `Cargo.lock` tersimpan — 21 paket flh-*, **0 dependency eksternal** (offline-buildable, ENV-04) · sha256(Cargo.lock @ tag) = `89e5cc225d7fd882…` |
+| Build env | sandbox lokal, `--offline`, edition 2021, `#![forbid(unsafe_code)]` di 21 lib/bin |
+| Konfigurasi non-secret | 0 dep eksternal; `.cargo/config.toml` tanpa registry/network override; rustfmt + clippy `-D warnings` di-enforce; `.gitignore` anti-secret; **tidak ada nilai secret dalam konfigurasi** |
+| Chain/protocol target | **none** — tidak ada chain, cluster, protocol, market, address, program ID, atau RPC/AI endpoint yang menjadi target release ini |
+| Test evidence | `cargo test --offline` = **207 passed / 0 failed** · `cargo clippy --all-targets -- -D warnings` bersih (3 fix clone_on_copy oleh integrator) · `cargo fmt --check` bersih · **re-verifikasi 2026-11-22 dari `cargo clean` hasil identik** (build OK, 207/0, clippy/fmt bersih) |
+| Behavioral evidence | `flh-executor` tanpa env → `EXECUTOR REFUSED: disabled-by-default` exit 2 (§6.4, FR-13) · `flh-scanner` default → reject-all fail-closed dengan alasan audit FR-10 |
+| Compliance greps | 0 unsafe (hanya `forbid`), 0 network code, 0 secret, 0 live URL runtime, 0 fee hard-coded runtime, adapter semua `Unsupported` |
+| Security findings/waivers | Tidak ada. Temuan lintas-agen transien (compile error saat penulisan paralel) sudah tervalidasi hilang oleh gerbang penuh |
+| Change record | `CR-FLH-20261122-01`: inisialisasi repositori skeleton v0.1.0 · alasan: bootstrap per §6.4/§17.2 · dampak: lokal-saja, tidak ada efek jaringan/dana · owner: owner (akuisisi/resi belum diminta) · reviewer: integrator session · approval: **release lokal planning saja — approval apa pun di luar skeleton tetap owner-gated §10/§17.1** · rollback: `git revert`/checkout commit sebelumnya (tidak ada state eksternal) |
+| Approver manusia | **Pending owner** untuk langkah apa pun setelah skeleton (pilot, live, push remote). Skeleton release ini = artefak planning lokal, diterbitkan di bawah mandat pengembangan berkelanjutan tanpa push |
+| Artifact digest (sha256 @ commit tag, 16-hex) | Cargo.lock `89e5cc225d7fd882` · Cargo.toml `f0d22ad42198f64d` · AGENTS.md `2b9e518a1bda225b` · README.md `e1ce94ebcd2de81b` · CHANGELOG.md `bc71360255f8bd31` · RELEASE-TEMPLATE `f29ab1f6771bb87d` · WORK-PLAN `24ff9f3f52c89fee` · ADR-001-012 `ac3634166b29e92c` · SPEC-CONTRACT `8e7492bd3b572964` · banner.svg `dd72d5deed6b6ba6` · banner.png `7cba207e43cda424` · flow-diagram.png `03e3c9a5faeb4ba4` · flow-diagram.html `23117e22a99b8089` · (manifest ini sendiri tidak dapat mendigest dirinya; identitas = commit hash) |
+| Provenance | FLASH-LOAN-HUNTER-BLUEPRINT.md **v0.4** (2026-11-22), sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3` — source of truth tunggal §12.13 |
+| Non-goals | Verifikasi on-chain, adapter pilot, live ingestion, signing, staging — semua BLOCKED pada ADR (WORK-PLAN §10) |
+
+---
+
+## 4. Release template §18.2 (verbatim dari docs/evidence/RELEASE-TEMPLATE.md)
+
+# RELEASE MANIFEST — Template (seed FLH-19)
+
+**Status:** TEMPLATE — semua nilai **TBD** sampai ada rilis nyata yang disetujui owner. Template ini menunjuk blueprint v0.4 §18.2 dan §10; ia **tidak membuat kebijakan baru** (§12.13, R8) dan bukan bukti rilis apa pun.
+
+**Sumber:** blueprint v0.4 §18.2 ("Release manifest menghubungkan commit/tag, dependency lock, toolchain, build environment, konfigurasi non-secret, chain/protocol target, test evidence, security findings/waivers, artifact digest, dan provenance bila tersedia.") + §10 (release gates) + §18.2 (change record).
+
+> Larangan: dokumen ini **tidak boleh** berisi private key, API key, seed phrase, credential, data personal yang tidak diperlukan, atau payload sensitif (§18.2, R9). Release dengan bidang yang masih TBD **TIDAK SAH** dianggap rilis.
+
+---
+
+## 0. Identitas rilis
+
+| Field | Nilai |
+|---|---|
+| Nama/tag rilis | TBD |
+| Commit (full sha) | TBD |
+| Tag + annotasi | TBD |
+| Tanggal rilis (UTC / WIB) | TBD |
+| Change record ID terkait (§18.2) | TBD |
+| Approver manusia (owner; §10 — tanpa approval tidak ada rilis) | TBD |
+
+## 1. Source & dependency
+
+| Field | Nilai |
+|---|---|
+| Repository / commit yang di-build | TBD |
+| Dependency lock (Cargo.lock) — digest sha256 | TBD |
+| Perubahan dependency vs rilis sebelumnya | TBD |
+| Advisory scan (cargo-audit) — versi & tanggal | TBD |
+
+## 2. Toolchain & build environment
+
+| Field | Nilai |
+|---|---|
+| rustc / cargo versi (persis, channel) | TBD |
+| rust-toolchain pin | TBD |
+| OS / CI runner / image digest | TBD |
+| Flag build (profile, features, `--locked`) | TBD |
+| Build environment separation (dev/staging/prod) | TBD |
+
+## 3. Target & konfigurasi non-secret
+
+| Field | Nilai |
+|---|---|
+| Chain/protocol target (chain-id / cluster) | TBD |
+| Versi kontrak registry / deployment terverifikasi | TBD |
+| Konfigurasi non-secret (path/digest/versi; tanpa nilai secret) | TBD |
+| Feature flag / adapter aktif + status verifikasi | TBD |
+
+## 4. Bukti pengujian
+
+| Field | Nilai |
+|---|---|
+| Test yang dijalankan (unit/property/fuzz/replay/fork) + versi | TBD |
+| Hasil + timestamp + lokasi evidence mentah | TBD |
+| Gate §10 / AC §19 yang lulus (dengan bukti) | TBD |
+| Gate yang TIDAK lulus / dikecualikan + alasan | TBD |
+
+## 5. Keamanan
+
+| Field | Nilai |
+|---|---|
+| Security findings + status (open/fixed/waived) | TBD |
+| Waiver + approver + tanggal kadaluarsa | TBD |
+| Audit scope / reviewer independen | TBD |
+| Threat model yang direferensikan | TBD |
+
+## 6. Artefak & provenance
+
+| Field | Nilai |
+|---|---|
+| Artifact digest (sha256, per artefak) | TBD |
+| Provenance / attestation (mis. SLSA) bila tersedia | TBD |
+| Signer identitas attestation (bukan key!) | TBD |
+
+## 7. Rollback & efektivitas
+
+| Field | Nilai |
+|---|---|
+| Rencana rollback/disable (langkah eksplisit) | TBD |
+| Owner rollback | TBD |
+| Waktu efektif rilis | TBD |
+| Kondisi yang memicu rollback otomatis/kill switch | TBD |
+
+---
+
+## Checklist sebelum manifest dianggap lengkap
+
+- [ ] Semua bidang di atas terisi (bukan TBD) dan memiliki bukti yang dapat diverifikasi.
+- [ ] Change record §18.2 terisi: ID/tanggal, alasan, diff, dampak ekonomi-keamanan-operasi, owner, reviewer, data/sumber, tes, approval, release target, rollback, waktu efektif.
+- [ ] Release gates §10 terpenuhi dan terekam; tidak ada klaim tanpa bukti.
+- [ ] Scan secret: tidak ada secret di manifest, log, atau artefak (R9).
+- [ ] Persetujuan rilis oleh owner terekam (§10; tanpa persetujuan manusia tidak ada merge/deploy/live promotion).
