@@ -13,7 +13,7 @@
 </p>
 
 **Kind:** Rust workspace  
-**Default branch:** `main` · **Branches:** 1 · **Files:** 76 · **Verified:** 2026-11-25
+**Default branch:** `main` · **Branches:** 1 · **Files:** 77 · **Verified:** 2026-11-25
 
 ---
 
@@ -146,7 +146,7 @@ decisions the owner must supply before any live operation.
 
 | Check | How | Result |
 | --- | --- | --- |
-| Repository tree | File walk of `main` | 76 files |
+| Repository tree | File walk of `main` | 77 files |
 | Manifest | `Cargo.toml` parsed | Rust workspace, 19 crates + 2 apps |
 | External dependencies | `Cargo.lock` inspected | 0 (21 `flh-*` packages only) |
 | Build + tests | `cargo test --offline` | **232 passed, 0 failed** |
@@ -156,7 +156,7 @@ decisions the owner must supply before any live operation.
 | Executor preflight | `--preflight` without config | `NOT READY — 14 checks failed`, exit 2 |
 | Executor preflight | `--preflight` with complete config | `READY`, exit 0 |
 | Kill switch | `engaged` / `disengaged` control file | refused / permitted as specified |
-| CI | Workflow files at the root | none |
+| CI | Pipeline definition at the root | `.gitlab-ci.yml` (verify job: test, clippy, fmt, executor gate) |
 | Docker | Dockerfile or Compose at the root | absent |
 | Python | `pyproject.toml` or `requirements.txt` | absent |
 | Deploy | Any deployment | **not run** |

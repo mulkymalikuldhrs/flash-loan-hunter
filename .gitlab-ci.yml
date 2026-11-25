@@ -1,0 +1,29 @@
+# Flash Loan Hunter — GitLab CI
+# Workspace ini zero-dependency, jadi seluruh gerbang dapat dijalankan offline
+# (ENV-04): build, 232 test, clippy -D warnings, dan fmt.
+
+stages:
+  - verify
+
+verify:
+  stage: verify
+  image: rust:1-slim
+  variables:
+    CARGO_NET_OFFLINE: "true"
+  cache:
+    paths:
+      - target/
+  script:
+    - rustc --version
+    - cargo --version
+    - cargo test --offline --locked
+    - cargo clippy --offline --locked --all-targets -- -D warnings
+    - cargo fmt --all -- --check
+    # Perilaku gate yang terdokumentasi: default menolak dengan exit 2.
+    - |
+      set +e
+      cargo run --offline --locked -q -p flh-executor
+      rc=$?
+      set -e
+      if [ "$rc" -ne 2 ]; then echo "executor default harus exit 2, dapat $rc" >&2; exit 1; fi
+      echo "executor default exit=2 (disabled-by-default) OK"
