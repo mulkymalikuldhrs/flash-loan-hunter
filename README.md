@@ -1,180 +1,137 @@
-<p align="center">
-  <img src="docs/diagrams/01-repository-map.png" width="880" alt="flash-loan-hunter: top-level repository map">
-</p>
+# flash-loan-hunter
 
-<h1 align="center">flash-loan-hunter</h1>
+A Rust workspace for a multi-chain flash-loan **candidate scanner**, with a policy-gated executor
+that refuses to run by default. No key material lives in this repository, signing is not
+implemented, and nothing here claims the project can trade or is profitable.
 
-<p align="center"><em>A Rust workspace for a multi-chain flash-loan candidate scanner, with a policy-gated executor that is disabled by default.</em></p>
+![The executor refusing to start, its 14-item preflight, and the test run](docs/images/executor.png)
 
-<p align="center">
-  <img alt="status: offline verified" src="https://img.shields.io/badge/status-offline%20verified-22c55e">
-  <img alt="tests: 232 passed" src="https://img.shields.io/badge/tests-232%20passed-22c55e">
-  <img alt="live path: gated, dry-run by default" src="https://img.shields.io/badge/live%20path-gated%2C%20dry--run%20default-fbbf24">
-</p>
+<sub>
+`./target/debug/flh-executor`, then `--preflight`, then `cargo test --offline`, captured
+2026-11-26. The refusal is the default path, not a broken build: 13 of 14 preflight checks fail
+because no operator config, approval, signer or RPC allowlist exists yet. The one check that passes
+is the kill switch reading `disengaged`.
+</sub>
 
-**Kind:** Rust workspace  
-**Default branch:** `main` · **Branches:** 1 · **Files:** 77 · **Verified:** 2026-11-25
+## What is in the tree
 
----
-
-This README describes what is in the repository. The build, tests, clippy and rustfmt were run
-offline on 2026-11-25 with `cargo`/`rustc` 1.100.0; the exact results are listed under
-[What was checked](#what-was-checked). Nothing here claims that the project can trade, is audited,
-or is profitable.
-
-The same file is committed on every branch of this repository. Code differences between branches
-are not described here.
-
-## What this repository is
-
-The tree contains a Cargo workspace with 30 Rust source files, a documentation set and scripts.
-The project describes itself as a skeleton and explicitly not live.
-
-What is actually in the tree:
-
-- Rust crates under `crates/` and binaries under `apps/`.
-- Cargo workspace manifest, toolchain pin and clippy/rustfmt configuration at the root.
-- Documentation under `docs/`, with one consolidated evidence document
-  ([`docs/EVIDENCE.md`](docs/EVIDENCE.md)) covering the work plan, the 0.1.0 release record and live
-  readiness.
-- A gated live path (`apps/executor --live` + `crates/live` + `tools/flh-bridge`)
-  that builds EIP-1559 transactions and delegates RPC and signing to a separate
-  bridge process; dry-run is the default and no key material lives here.
-
-## Repository map
-
-![Top-level repository map](docs/diagrams/01-repository-map.png)
+- 20 crates under `crates/`, 2 binaries under `apps/` (`scanner`, `executor`).
+- Zero external dependencies: `Cargo.lock` resolves only the workspace's own `flh-*` packages, so
+  every command below works offline.
+- A gated live path: `apps/executor --live` plus `crates/live` and `tools/flh-bridge`. It builds
+  EIP-1559 transactions and delegates RPC and signing to a separate bridge process. Dry-run is the
+  default.
+- `docs/EVIDENCE.md` — the work plan, the 0.1.0 record and live-readiness decisions.
+- `.gitlab-ci.yml` with a verify job: test, clippy, fmt, executor gate.
 
 ```
-.cargo
-.gitignore
-AGENTS.md
-CHANGELOG.md
-Cargo.lock
-Cargo.toml
-README.md
-apps
-clippy.toml
-crates
-docs
-rust-toolchain.toml
-rustfmt.toml
-scripts
+apps/executor/        the only binary that could ever act; refuses unless fully armed
+apps/scanner/         candidate discovery, read-only
+crates/live/          transaction building for the gated path
+crates/risk-policy/   limits, allowlists, approval and kill-switch checks
+crates/*              chain adapters, math, decoding, storage, telemetry
+tools/flh-bridge/     out-of-process signer/RPC boundary
+docs/                 evidence, blueprint, ADRs
+docs/images/          screenshots captured from this build
 ```
 
-## How to read the diagrams
+## Build and test
 
-Each diagram is generated from the repository itself, so it shows what exists rather than what was
-planned.
-
-### 1. Repository map
-
-![Repository map](docs/diagrams/01-repository-map.png)
-
-The top-level entries of the default branch, split into directories and files.
-
-### 2. Code and file mix
-
-![Code and file mix](docs/diagrams/02-file-mix.png)
-
-Counts by file extension. This shows which languages dominate the tree; it says nothing about code
-quality.
-
-### 3. Entry points and commands
-
-![Entry points and commands](docs/diagrams/03-entry-points.png)
-
-Commands declared in `package.json` (if any) and the build or runtime files found at the repository
-root.
-
-### 4. Declared dependencies
-
-![Declared dependencies](docs/diagrams/04-dependencies.png)
-
-Package dependencies listed in the manifest. Only the manifest was read; no service was contacted.
-
-### 5. Configuration surface
-
-![Configuration surface](docs/diagrams/05-configuration.png)
-
-Variable names found in `.env.example`, if the repository has one. Values are never shown or copied.
-
-### 6. What was checked
-
-![What was checked](docs/diagrams/06-verification.png)
-
-The inspection performed for this README.
-
-## Quick start
-
-There is no npm manifest in this repository. The commands below were run for this README:
+Rust 1.100.0 (pinned in `rust-toolchain.toml`). No network needed.
 
 ```bash
-cargo test --offline          # 232 passed, 0 failed
-cargo clippy --offline --all-targets -- -D warnings
-cargo fmt --all -- --check
-cargo run --offline -p flh-executor              # exits 2 (refused by default)
-cargo run --offline -p flh-executor -- --preflight   # live activation checklist
+cargo test --offline                                     # 270 passed, 0 failed
+cargo clippy --offline --all-targets -- -D warnings      # clean
+cargo fmt --all -- --check                               # clean
 ```
 
-The workspace has **zero external dependencies**, so every command works without network access.
+The test count above is from the run in the screenshot on 2026-11-26; the README previously said
+232, which was the count on 2026-11-25 before the current test additions.
 
-## Configuration
+## The executor's default posture
 
-Configuration is read from the environment and from a plain `key = value` file. Values are never
-printed by the binaries.
+```bash
+cargo run --offline -p flh-executor                  # exit 2, refused
+cargo run --offline -p flh-executor -- --preflight   # exit 2, 13 of 14 checks fail
+```
+
+Activation requires all three of:
 
 | Variable | Meaning |
 | --- | --- |
-| `FLH_EXECUTOR_CONFIG` | Path to the operator config file (limits, approval, signer, RPC allowlist) |
-| `FLH_EXECUTOR_ENABLE` | Explicit activation flag (`1`/`true`/`yes`/`on`) |
-| `FLH_KILL_SWITCH` | Path to the kill-switch control file (FR-13) |
+| `FLH_EXECUTOR_CONFIG` | operator file: limits, approval, signer, RPC allowlist |
+| `FLH_EXECUTOR_ENABLE` | explicit flag (`1`/`true`/`yes`/`on`) |
+| `FLH_KILL_SWITCH` | path to the control file |
 
-The executor starts only when all three are satisfied. Without `FLH_KILL_SWITCH` it refuses even if
-the config and flag are present. Kill-switch file states:
+Without `FLH_KILL_SWITCH` the executor refuses even when the config and flag are present.
 
 ```
-engaged <reason>                  # all decisions rejected
-disengaged <approver note>        # note required (FR-10)
+engaged <reason>            # every decision rejected
+disengaged <approver note>  # a note is mandatory
 ```
 
-An empty, unreadable or unrecognised control file counts as **engaged**. `--preflight` prints a
-14-item checklist and exits `0` only when every item passes; otherwise it exits `2`.
+An empty, unreadable or unrecognised control file counts as **engaged**. `--preflight` prints the
+14-item checklist and exits `0` only when every item passes.
 
-Running the project is described in [`docs/EVIDENCE.md`](docs/EVIDENCE.md), which also lists the
-decisions the owner must supply before any live operation.
+The checklist covers the things that usually go wrong when a bot is armed: net-profit floor, gas
+ceiling, daily loss limit, slippage cap, data freshness, an unexpired owner approval, an external
+signer, an allowlisted RPC endpoint and the kill switch. It checks that they are *configured*, not
+that they are good numbers — that is the operator's decision, recorded in the config.
 
-## What was checked
+## Status, plainly
 
-| Check | How | Result |
-| --- | --- | --- |
-| Repository tree | File walk of `main` | 77 files |
-| Manifest | `Cargo.toml` parsed | Rust workspace, 19 crates + 2 apps |
-| External dependencies | `Cargo.lock` inspected | 0 (21 `flh-*` packages only) |
-| Build + tests | `cargo test --offline` | **232 passed, 0 failed** |
-| Lint | `cargo clippy --offline --all-targets -- -D warnings` | clean |
-| Formatting | `cargo fmt --all -- --check` | clean |
-| Executor default | run without environment | `EXECUTOR REFUSED: disabled-by-default`, exit 2 |
-| Executor preflight | `--preflight` without config | `NOT READY — 14 checks failed`, exit 2 |
-| Executor preflight | `--preflight` with complete config | `READY`, exit 0 |
-| Kill switch | `engaged` / `disengaged` control file | refused / permitted as specified |
-| CI | Pipeline definition at the root | `.gitlab-ci.yml` (verify job: test, clippy, fmt, executor gate) |
-| Docker | Dockerfile or Compose at the root | absent |
-| Python | `pyproject.toml` or `requirements.txt` | absent |
-| Deploy | Any deployment | **not run** |
+| Claim | State |
+| --- | --- |
+| Builds, tests, clippy, fmt on Linux | yes, offline, 2026-11-26 |
+| Scanner produces candidates | yes, against fixtures |
+| Executor sends a transaction | **no** — signing and broadcasting are not implemented |
+| `NoopSigner` | always refuses |
+| Broadcaster | in-memory mock only |
+| Any chain, RPC endpoint or contract contacted | never in this repository's checks |
+| Deployment, audit, on-chain verification, profit | not claimed |
+| Protocol adapters | `Unsupported` until an ADR and deployment verification exist |
 
-## Not verified
+The live path is deliberately a skeleton: it computes what it *would* send, hands the payload to a
+bridge capable of signing, and stops. The bridge is where an operator would put a KMS or hardware
+wallet; this repo ships no implementation of one.
 
-- No chain, RPC endpoint, signer or transaction was contacted; no key material exists in the tree.
-- Signing and broadcasting are **not implemented**. `NoopSigner` always refuses and the only
-  broadcaster is an in-memory mock.
-- No audit, deployment, on-chain verification or profitable transaction is claimed.
-- Adapter status for every protocol remains `Unsupported` until an ADR and deployment verification
-  exist.
-- No diagram in this repository is a measurement of runtime behaviour.
+## Configuration
+
+Read from the environment and a plain `key = value` file. Values are never printed by the binaries.
+
+```
+FLH_EXECUTOR_CONFIG   path to the operator config
+FLH_EXECUTOR_ENABLE   explicit activation flag
+FLH_KILL_SWITCH       kill-switch control file
+```
+
+Two details worth knowing before reading the code:
+
+- The preflight is fail-closed by construction: a missing key is a failed check, not a default.
+- Some diagnostics are written in Indonesian (`PREFLIGHT RESULT`, `EXECUTOR REFUSED`), while check
+  names are English. That mix is inherited, not a translation layer; the README does not pretend
+  otherwise.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/EVIDENCE.md](docs/EVIDENCE.md) | Work plan, 0.1.0 release record, live-readiness decisions |
+| [docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md](docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md) | Requirements, threat model, chain adapters |
+| [docs/](docs/) | ADRs and per-crate notes |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
+
+Architecture diagrams under `docs/diagrams/` are generated from the file tree, not from runtime
+behaviour; the screenshot above is the runtime evidence this README relies on.
 
 ## Licence and credit
 
 No licence file is present in the tree. Do not assume a licence that is not stated.
 
-© 2026 Mulky Malikul Dhaher · [mulkymalikuldh@mail.com](mailto:mulkymalikuldh@mail.com)
+© 2026 Mulky Malikul Dhaher · [mulkymalikuldhr@mail.com](mailto:mulkymalikuldhr@mail.com)
+
+| Forge | URL |
+| --- | --- |
+| GitLab | <https://gitlab.com/mulkymalikuldhr/flash-loan-hunter> |
+| Codeberg | mirror, pushed when a Codeberg key is available on the release machine |
+| GitHub | not mirrored |
