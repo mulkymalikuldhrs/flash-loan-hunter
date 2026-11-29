@@ -203,6 +203,84 @@ impl CostLedger {
     }
 }
 
+/// Pembungkus submission dengan penekan duplikat (FR-09).
+///
+/// Aturan FR-09: transaksi yang sudah pernah dikirim tidak boleh dikirim ulang tanpa
+/// mengecek statusnya. `IdempotencyGuard` menolak payload identik kedua kali dengan
+/// [`SubError::Duplicate`] yang membawa id submission pertama.
+///
+/// Catatan: hash internal adalah FNV-1a 64-bit (std-only, deterministik) — memadai untuk
+/// penekan duplikat dalam satu proses, **bukan** pengganti hash kriptografis produksi.
+pub struct IdempotencyGuard<S: Submission> {
+    inner: S,
+    seen: std::cell::RefCell<Vec<(u64, String)>>,
+}
+
+impl<S: Submission> IdempotencyGuard<S> {
+    /// Bungkus broadcaster dengan penekan duplikat.
+    pub fn new(inner: S) -> Self {
+        Self {
+            inner,
+            seen: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Id submission pertama untuk payload ini, bila pernah dikirim.
+    pub fn recorded_id(&self, payload: &[u8]) -> Option<String> {
+        let hash = fnv1a64(payload);
+        match self.seen.try_borrow() {
+            Ok(guard) => guard
+                .iter()
+                .find(|(h, _)| *h == hash)
+                .map(|(_, id)| id.clone()),
+            Err(_) => None,
+        }
+    }
+
+    /// Jumlah payload unik yang sudah dikirim.
+    pub fn len(&self) -> usize {
+        match self.seen.try_borrow() {
+            Ok(guard) => guard.len(),
+            Err(_) => 0,
+        }
+    }
+
+    /// `true` bila belum ada payload yang dikirim.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<S: Submission> Submission for IdempotencyGuard<S> {
+    /// Kirim sekali; payload identik yang dikirim ulang → [`SubError::Duplicate`].
+    fn submit(&self, tx: &SignedTx) -> Result<String, SubError> {
+        let hash = fnv1a64(&tx.payload);
+        match self.seen.try_borrow() {
+            Ok(guard) => {
+                if let Some((_, id)) = guard.iter().find(|(h, _)| *h == hash) {
+                    return Err(SubError::Duplicate(id.clone()));
+                }
+            }
+            Err(_) => {
+                return Err(SubError::Rejected(
+                    "idempotency guard busy (fail-closed)".to_string(),
+                ))
+            }
+        }
+
+        let id = self.inner.submit(tx)?;
+        match self.seen.try_borrow_mut() {
+            Ok(mut guard) => guard.push((hash, id.clone())),
+            Err(_) => {
+                return Err(SubError::Rejected(
+                    "idempotency guard busy after submit (fail-closed)".to_string(),
+                ))
+            }
+        }
+        Ok(id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +378,50 @@ mod tests {
             None,
             "desimal campur → None (fail-closed)"
         );
+    }
+}
+
+#[cfg(test)]
+mod idempotency_tests {
+    use super::*;
+
+    fn tx(payload: &[u8]) -> SignedTx {
+        SignedTx {
+            payload: payload.to_vec(),
+            correlation_id: CorrelationId("corr-idem".to_string()),
+        }
+    }
+
+    #[test]
+    fn duplicate_payload_is_rejected_with_first_id() {
+        let guard = IdempotencyGuard::new(MockBroadcaster::new());
+        let first = guard.submit(&tx(&[1, 2, 3])).expect("submission pertama");
+        match guard.submit(&tx(&[1, 2, 3])) {
+            Err(SubError::Duplicate(id)) => assert_eq!(id, first),
+            other => panic!("harus Duplicate(id pertama), dapat {other:?}"),
+        }
+        assert_eq!(
+            guard.len(),
+            1,
+            "payload duplikat tidak boleh tercatat dua kali"
+        );
+    }
+
+    #[test]
+    fn distinct_payloads_pass_and_are_all_recorded() {
+        let guard = IdempotencyGuard::new(MockBroadcaster::new());
+        let a = guard.submit(&tx(&[1])).expect("payload a");
+        let b = guard.submit(&tx(&[2])).expect("payload b");
+        assert_ne!(a, b);
+        assert_eq!(guard.len(), 2);
+        assert!(guard.recorded_id(&[1]).is_some());
+        assert!(guard.recorded_id(&[9]).is_none());
+    }
+
+    #[test]
+    fn empty_guard_reports_empty() {
+        let guard = IdempotencyGuard::new(MockBroadcaster::new());
+        assert!(guard.is_empty());
+        assert_eq!(guard.len(), 0);
     }
 }

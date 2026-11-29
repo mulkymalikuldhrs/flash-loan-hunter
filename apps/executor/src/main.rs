@@ -6,38 +6,161 @@
 //! Perilaku:
 //! - Baca presence `FLH_EXECUTOR_CONFIG` dan flag `FLH_EXECUTOR_ENABLE` — **nilai path/config
 //!   tidak pernah dicetak** (R9/§7.2: tidak ada secret di repo/log/artefak).
+//! - Sumber kill switch runtime `FLH_KILL_SWITCH` (FR-13) kini TERSAMBUNG: file kontrol
+//!   dibaca setiap start; hilang/tidak dikenal → engaged (fail-closed).
 //! - Panggil `should_start(cfg_present, enable_flag, kill_engaged)`.
 //! - Saat menolak: cetak `EXECUTOR REFUSED: <alasan> (blueprint §6.4 disabled-by-default)`
 //!   lalu keluar dengan exit code 2.
-//! - Saat diizinkan: skeleton tetap TIDAK melakukan apa pun — tidak ada signing/submission
-//!   yang diimplementasikan (§8.1); keluar 0 dengan catatan eksplisit.
+//! - Saat diizinkan tanpa `--live`: keluar 0 dengan catatan eksplisit.
+//! - Saat diizinkan dengan `--live`: loop `runner::run_live` berjalan — gate, bentuk
+//!   transaksi EIP-1559, tanda tangan lewat bridge proses terpisah (§8.1), kirim,
+//!   receipt, ledger. Default `FLH_DRY_RUN=1` (tidak menandatangani).
 //!
-//! Catatan integrasi: sumber kill switch runtime (FR-13) belum disambungkan pada bin ini —
-//! butuh keputusan owner (control plane). Executor tetap fail-closed karena
-//! disabled-by-default; integrator WAJIB menyambungkan kontrol kill sebelum aktivasi apa pun.
+//! Mode `--preflight`: mencetak checklist pra-aktivasi live (14 pemeriksaan) dan keluar 0
+//! hanya bila SEMUA lulus; selain itu exit 2. Preflight tidak menandatangani, tidak
+//! menghubungi jaringan, dan tidak membuka key — ia hanya memeriksa kelengkapan keputusan
+//! owner (limit, approval, signer terpisah, endpoint allowlist, kill switch).
 
-use flh_executor::{should_start, StartReason};
+use flh_executor::{config, guard, should_start, StartReason};
 
-fn main() {
-    // Presence saja — path config bisa sensitif; nilainya tidak pernah dicetak (R9).
-    let cfg_present = std::env::var_os("FLH_EXECUTOR_CONFIG").is_some();
-    // Flag enable: nilai boolean eksplisit; bukan secret, tapi tetap tidak dicetak nilainya.
-    let enable_flag = match std::env::var("FLH_EXECUTOR_ENABLE") {
+/// Flag enable eksplisit; nilai tidak pernah dicetak (bukan secret, tetap R9).
+fn enable_flag() -> bool {
+    match std::env::var("FLH_EXECUTOR_ENABLE") {
         Ok(value) => matches!(
             value.as_str(),
             "1" | "true" | "TRUE" | "True" | "yes" | "YES" | "on" | "ON"
         ),
         Err(_) => false,
-    };
-    // kill_engaged: kontrol kill switch runtime FR-13 di control plane; bin ini belum
-    // menyambungkan sumbernya (butuh keputusan owner). Default false di sini HANYA karena
-    // gate start tetap fail-closed (disabled-by-default) tanpa config+enable eksplisit.
-    let kill_engaged = false;
+    }
+}
 
-    match should_start(cfg_present, enable_flag, kill_engaged) {
+/// Waktu sekarang (epoch ms). Bila jam sistem tidak masuk akal → 0 (fail-closed:
+/// approval dianggap kedaluwarsa).
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Muat kill switch dari file kontrol. `kill_configured` = env diisi DAN file terbaca.
+///
+/// Tidak pernah mencetak path, isi, atau alasan dari file (R9).
+fn load_kill_switch() -> (flh_risk_policy::KillSwitch, bool) {
+    match std::env::var_os("FLH_KILL_SWITCH") {
+        // Tidak engaged di sini agar perilaku default yang terdokumentasi
+        // (`EXECUTOR REFUSED: disabled-by-default`) tidak berubah; aktivasi tetap
+        // ditolak karena `kill_configured == false` (lihat `main`).
+        None => (flh_risk_policy::KillSwitch::new(), false),
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => (guard::kill_switch_from_control(&text), true),
+            Err(_) => {
+                let mut kill = flh_risk_policy::KillSwitch::new();
+                kill.engage("kill switch control unreadable (fail-closed)");
+                (kill, true)
+            }
+        },
+    }
+}
+
+/// Muat dan parse konfigurasi live; mencetak error per key (tanpa nilai).
+fn load_config() -> (Option<config::LiveConfig>, bool) {
+    let path = match std::env::var_os("FLH_EXECUTOR_CONFIG") {
+        Some(p) => p,
+        None => {
+            println!("CONFIG: not present (FLH_EXECUTOR_CONFIG)");
+            return (None, false);
+        }
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => {
+            println!("CONFIG: file unreadable (fail-closed)");
+            return (None, false);
+        }
+    };
+    match config::parse(&text) {
+        Ok(cfg) => (Some(cfg), true),
+        Err(errors) => {
+            for e in errors {
+                println!("CONFIG ERROR: {e}");
+            }
+            (None, false)
+        }
+    }
+}
+
+fn run_preflight() -> ! {
+    let (cfg, config_ok) = load_config();
+    let (kill, kill_configured) = load_kill_switch();
+    let checks = guard::preflight(
+        cfg.as_ref(),
+        enable_flag(),
+        &kill,
+        kill_configured,
+        now_ms(),
+    );
+
+    println!("PREFLIGHT: live activation checklist (blueprint §10 / §17.1 I-6)");
+    let mut failed = 0usize;
+    for check in &checks {
+        let status = if check.passed { "PASS" } else { "FAIL" };
+        if !check.passed {
+            failed += 1;
+        }
+        println!("[{status}] {} — {}", check.name, check.detail);
+    }
+
+    if config_ok && guard::is_ready(&checks) {
+        println!(
+            "PREFLIGHT RESULT: READY — semua keputusan owner terbaca. \
+             Bin ini tetap TIDAK menandatangani/mengirim (R1, §8.1): \
+             eksekusi live ada di luar repo ini."
+        );
+        std::process::exit(0);
+    }
+    println!(
+        "PREFLIGHT RESULT: NOT READY — {failed} pemeriksaan gagal (fail-closed). \
+         Tidak ada aksi live."
+    );
+    std::process::exit(2);
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--preflight") {
+        run_preflight();
+    }
+
+    // Presence saja — path config bisa sensitif; nilainya tidak pernah dicetak (R9).
+    let cfg_present = std::env::var_os("FLH_EXECUTOR_CONFIG").is_some();
+    let enable = enable_flag();
+    let (kill, kill_configured) = load_kill_switch();
+
+    match should_start(cfg_present, enable, kill.engaged) {
         Ok(StartReason::Enabled) => {
+            // Aktivasi tetap ditolak bila kontrol kill tidak tersambung (FR-13).
+            if !kill_configured {
+                println!(
+                    "EXECUTOR REFUSED: kill switch control not configured (FLH_KILL_SWITCH) (fail-closed)"
+                );
+                std::process::exit(2);
+            }
+            if args.iter().any(|a| a == "--live") {
+                let (cfg, config_ok) = load_config();
+                let code = match (cfg, config_ok) {
+                    (Some(cfg), true) => {
+                        flh_executor::runner::run_live(&cfg, &kill, kill_configured)
+                    }
+                    _ => {
+                        println!("LIVE REFUSED: config live tidak terbaca (fail-closed).");
+                        2
+                    }
+                };
+                std::process::exit(code);
+            }
             println!(
-                "EXECUTOR START PERMITTED (skeleton): tidak ada signing/submission yang diimplementasikan — keluar tanpa aksi (blueprint §6.4, §8.1)."
+                "EXECUTOR START PERMITTED (readiness gate only): jalankan `--live` untuk loop eksekusi; tanpa itu keluar tanpa aksi (blueprint §6.4, §8.1)."
             );
         }
         Err(reason) => {

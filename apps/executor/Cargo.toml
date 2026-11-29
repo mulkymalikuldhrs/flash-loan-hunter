@@ -5,3 +5,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 publish = false
+
+# Path dependency workspace saja (TANPA dependency eksternal; ENV-04, std-only).
+# Domain dipakai untuk tipe `Amount`; risk-policy untuk `KillSwitch`/`PolicyConfig`.
+[dependencies]
+flh-domain = { workspace = true }
+flh-risk-policy = { workspace = true }
+flh-live = { workspace = true }
