@@ -2,9 +2,9 @@
 
 ![Blueprint v0.4](https://img.shields.io/badge/blueprint-v0.4-243447) | ![status: skeleton — TIDAK live](https://img.shields.io/badge/status-skeleton%20%2F%20NOT%20live-C6866A) | ![rust 1.100.0 — gates verified](https://img.shields.io/badge/rust-1.100.0%20gates%20verified-3AAFA9) | ![license: TBD owner](https://img.shields.io/badge/license-TBD-lightgrey)
 
-![banner — Flash Loan Hunter](docs/assets/banner.svg)
+![banner — Flash Loan Hunter](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/banner.svg)
 
-*(Animasi di atas adalah SVG + SMIL tanpa JavaScript. Bila viewer tidak merender SMIL, gunakan fallback statis: [docs/assets/banner.png](docs/assets/banner.png).)*
+*(Animasi di atas adalah SVG + SMIL tanpa JavaScript. Bila viewer tidak merender SMIL, gunakan fallback statis: [https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/banner.png](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/banner.png).)*
 
 ---
 
@@ -26,9 +26,9 @@ Flash Loan Hunter direncanakan sebagai **sistem multi-chain (EVM + Solana)** yan
 
 ## Gambar cara kerja
 
-![Cara kerja — Flash Loan Hunter](docs/assets/flow-diagram.png)
+![Cara kerja — Flash Loan Hunter](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/flow-diagram.png)
 
-Sumber interaktif: [docs/diagrams/flow-diagram.html](docs/diagrams/flow-diagram.html) — alur mengikuti blueprint §6.1 (diagram alur logis) + 11 komponen §6.3, layout phased vertical, termasuk panel AI Advisory Plane (read-only, tanpa jalur ke signer/key/submit) dan pita kill switch pada fase eksekusi.
+Sumber interaktif: [https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/diagrams/flow-diagram.html](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/diagrams/flow-diagram.html) — alur mengikuti blueprint §6.1 (diagram alur logis) + 11 komponen §6.3, layout phased vertical, termasuk panel AI Advisory Plane (read-only, tanpa jalur ke signer/key/submit) dan pita kill switch pada fase eksekusi.
 
 ## Prinsip proyek (§20) + 10 larangan keras
 
