@@ -17,11 +17,18 @@ pub mod bridge;
 pub mod intent;
 pub mod json;
 pub mod keccak;
+pub mod ledger;
 pub mod live;
 pub mod tx;
 
 pub use bridge::{BridgeError, ChainBridge, ProcessBridge, Receipt};
 pub use intent::parse_intent;
 pub use json::Json;
-pub use live::{append_ledger, build_tx, decide, execute, Intent, LiveError, Outcome, Reject};
+pub use ledger::{
+    reconcile_ledger, recover_ledger, resume_action, LedgerSummary, Recovery, ResumeAction,
+};
+pub use live::{
+    append_ledger, build_tx, decide, execute, execute_with_ledger, idempotency_key, Intent,
+    LiveError, Outcome, Reject,
+};
 pub use tx::{Eip1559Tx, Signature, TxError};
