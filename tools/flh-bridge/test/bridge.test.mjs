@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import path from "node:path";
@@ -9,6 +11,10 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const bridgePath = path.join(here, "..", "bridge.mjs");
 const signerPath = path.join(here, "fake-signer.mjs");
+
+function quoteArg(value) {
+  return /\s/.test(value) ? `"${value}"` : value;
+}
 
 function fakeRpc() {
   const calls = [];
@@ -99,11 +105,16 @@ test("meneruskan nonce, kirim raw, dan membaca receipt", async () => {
   }
 });
 
-test("signer eksternal menghasilkan r/s/yParity", async () => {
+test("signer eksternal menghasilkan r/s/yParity", async (t) => {
+  const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flh-bridge-"));
+  const spacedSigner = path.join(tmp, "fake signer.mjs");
+  await fs.promises.copyFile(signerPath, spacedSigner);
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  // Force a spaced path so the quoted-command parser runs on every platform.
   const bridge = startBridge({
     FLH_RPC_URL: "http://127.0.0.1:1",
     FLH_ALLOW_INSECURE_RPC: "1",
-    FLH_SIGNER_CMD: `${process.execPath} ${signerPath}`,
+    FLH_SIGNER_CMD: `${quoteArg(process.execPath)} ${quoteArg(spacedSigner)}`,
   });
   try {
     const signed = await bridge.request({
@@ -113,6 +124,23 @@ test("signer eksternal menghasilkan r/s/yParity", async () => {
     });
     assert.equal(signed.result.r, "11".repeat(32));
     assert.equal(signed.result.yParity, 1);
+  } finally {
+    bridge.close();
+  }
+});
+
+test("command signer dengan kutip tidak konsisten ditolak", async () => {
+  const bridge = startBridge({
+    FLH_RPC_URL: "https://example.invalid",
+    FLH_SIGNER_CMD: '"unterminated',
+  });
+  try {
+    const res = await bridge.request({
+      id: 1,
+      method: "sign_hash",
+      params: { hash: "0x" + "cd".repeat(32), chainId: 1 },
+    });
+    assert.match(res.error.message, /tidak valid/);
   } finally {
     bridge.close();
   }

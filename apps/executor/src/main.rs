@@ -135,6 +135,7 @@ fn main() {
     // Presence saja — path config bisa sensitif; nilainya tidak pernah dicetak (R9).
     let cfg_present = std::env::var_os("FLH_EXECUTOR_CONFIG").is_some();
     let enable = enable_flag();
+    let _kill_path = std::env::var_os("FLH_KILL_SWITCH");
     let (kill, kill_configured) = load_kill_switch();
 
     match should_start(cfg_present, enable, kill.engaged) {

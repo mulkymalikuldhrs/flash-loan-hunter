@@ -15,7 +15,7 @@ executor --live  ──stdin/stdout JSON──►  bridge.mjs  ──https──
 | Variabel | Wajib | Arti |
 | --- | --- | --- |
 | `FLH_RPC_URL` | ya | Endpoint JSON-RPC. Harus `https:` kecuali `FLH_ALLOW_INSECURE_RPC=1` (uji lokal saja). |
-| `FLH_SIGNER_CMD` | untuk tanda tangan | Perintah proses signer. Menerima JSON `{"hash","chainId"}` di stdin, mengembalikan `{"r","s","yParity"}`. |
+| `FLH_SIGNER_CMD` | untuk tanda tangan | Perintah proses signer. Argumen yang mengandung spasi harus diapit tanda kutip; bridge mem-parse tanda kutip tanpa shell. Menerima JSON `{"hash","chainId"}` di stdin, mengembalikan `{"r","s","yParity"}`. |
 | `FLH_SIGNER_ADDRESS` | ya | Alamat publik signer (bukan secret). |
 | `FLH_BRIDGE_TIMEOUT_MS` | tidak | Timeout per panggilan (default 20000). |
 

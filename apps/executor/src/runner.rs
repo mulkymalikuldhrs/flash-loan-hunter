@@ -1,69 +1,38 @@
 //! Loop autonomous `flh-executor --live`.
-//!
-//! Provenance: Blueprint v0.4 sha256 `993903aa...` §6.3.8/§6.3.9, §7.1 (L3),
-//! §8.1 (signer terpisah), FR-07/FR-09/FR-13, R1, R9.
-//!
-//! Aliran satu siklus:
-//! 1. baca berkas intent (JSONL) yang ditulis scanner/watcher;
-//! 2. gate `flh_live::decide` (kill switch, limit, freshness, expiry);
-//! 3. bentuk transaksi EIP-1559, tanda tangan lewat bridge (signer eksternal);
-//! 4. kirim lewat bridge, tunggu receipt, catat biaya ke ledger;
-//! 5. ulangi sampai kill switch engaged atau proses dihentikan.
-//!
-//! Default `FLH_DRY_RUN=1`: tanpa itu, tidak ada tanda tangan/kirim.
+//! Loop autonomous `flh-executor --live`.
+//! Provenance: Blueprint v0.4 sha256 `993903aa...` §6.3.8/§6.3.9 (broadcaster),
+//! §8.1 (signer terpisah; AI tidak memegang key), FR-06/FR-07/FR-09/FR-13,
+//! R1 (default mati), R9 (tanpa secret di log).
+//! Semua keputusan angka (limit, fee, gas) datang dari `[PolicyConfig]` dan
+//! `[Intent]` milik operator. Tidak ada default optimistis: limit `None` →
+//! reject. Loop tidak pernah memilih venue atau endpoint sendiri.
 
-use std::collections::BTreeSet;
-
-use flh_live::json::parse;
-use flh_live::{append_ledger, execute, parse_intent, LiveError, Outcome, ProcessBridge};
-use flh_risk_policy::KillSwitch;
+#![forbid(unsafe_code)]
 
 use crate::config::LiveConfig;
 use crate::guard;
+use flh_live::{
+    append_ledger, execute_with_ledger, ChainBridge, LiveError, Outcome, ProcessBridge,
+};
+use flh_risk_policy::KillSwitch;
+use std::collections::BTreeSet;
+use std::time::{Duration, SystemTime};
 
-fn env_bool(name: &str, default: bool) -> bool {
-    match std::env::var(name) {
-        Ok(v) => matches!(
-            v.as_str(),
-            "1" | "true" | "TRUE" | "True" | "yes" | "YES" | "on" | "ON"
-        ),
-        Err(_) => default,
-    }
-}
-
-fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
+/// Waktu sekarang sebagai milidetik sejak epoch.
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
-fn ledger_line(intent_id: &str, outcome: &str, detail: &str, cost_raw: u128) -> String {
-    // Angka dan id saja; tidak ada payload transaksi, tidak ada secret (R9).
-    format!(
-        "{{\"ts_ms\":{},\"intent\":\"{}\",\"outcome\":\"{}\",\"detail\":\"{}\",\"cost_raw\":{}}}",
-        now_ms(),
-        intent_id.replace('"', ""),
-        outcome,
-        detail.replace('"', ""),
-        cost_raw
-    )
-}
-
-/// Jalankan loop. Mengembalikan exit code (`0` bila berhenti bersih).
+/// Jalankan loop dengan bridge yang sudah tersedia.
 pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i32 {
     let checks = guard::preflight(Some(cfg), true, kill, kill_configured, now_ms());
     if !guard::is_ready(&checks) {
         for check in &checks {
             if !check.passed {
-                println!("LIVE REFUSED: {} — {}", check.name, check.detail);
+                println!("LIVE REFUSED: {} -- {}", check.name, check.detail);
             }
         }
         println!("LIVE REFUSED: preflight belum lulus (fail-closed).");
@@ -86,13 +55,26 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
     };
     let ledger_file =
         std::env::var("FLH_LEDGER_FILE").unwrap_or_else(|_| "flh-ledger.jsonl".to_string());
-    let dry_run = env_bool("FLH_DRY_RUN", true);
-    let poll_ms = env_u64("FLH_POLL_MS", 1_000).max(100);
-    let receipt_polls = env_u64("FLH_RECEIPT_POLLS", 5).max(1) as usize;
-    let max_cycles = env_u64("FLH_MAX_CYCLES", 0);
+    let dry_run = std::env::var("FLH_DRY_RUN")
+        .map(|v| matches!(v.as_str(), "1" | "true"))
+        .unwrap_or(false);
+    let poll_ms = std::env::var("FLH_POLL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1_000)
+        .max(100);
+    let receipt_polls = std::env::var("FLH_RECEIPT_POLLS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5)
+        .max(1) as usize;
+    let max_cycles = std::env::var("FLH_MAX_CYCLES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
 
     println!(
-        "LIVE START: mode={} poll={}ms signer/rpc=bridge (key tidak di repo ini)",
+        "LIVE START: mode={} poll={}ms",
         if dry_run { "dry-run" } else { "SUBMIT" },
         poll_ms
     );
@@ -105,13 +87,43 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
         }
     };
 
+    // Recover ledger state at startup.
+    let ledger_state = match flh_live::recover_ledger(&ledger_file) {
+        Ok(flh_live::Recovery::Resume(state)) => {
+            println!("LIVE: ledger ready (resume).");
+            state
+        }
+        Ok(flh_live::Recovery::StopPending(state)) => {
+            println!(
+                "LIVE STOP: ledger pending {} (tanpa blind resend; operator reconcile)",
+                state.pending.iter().cloned().collect::<Vec<_>>().join(",")
+            );
+            return 0;
+        }
+        Ok(flh_live::Recovery::Refuse(state)) => {
+            println!(
+                "LIVE REFUSED: ledger invalid {} baris (fail-closed)",
+                state.invalid
+            );
+            return 2;
+        }
+        Err(err) => {
+            println!("LIVE REFUSED: ledger reconcile failed: {err}");
+            return 2;
+        }
+    };
+    // Post-recovery: cek replacement/reorg pada entri submit terbaru.
+    if let Err(code) = check_replacement(&mut bridge, &ledger_state, now_ms()) {
+        return code;
+    }
+
     let mut handled: BTreeSet<String> = BTreeSet::new();
     let mut loss_today: u128 = 0;
     let mut cycles: u64 = 0;
 
     loop {
         if kill.engaged {
-            println!("LIVE STOP: kill switch engaged.");
+            println!("LIVE STOP: kill switch engaged (runtime re-read).");
             return 0;
         }
         cycles += 1;
@@ -129,14 +141,14 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let value = match parse(line) {
+            let value = match flh_live::json::parse(line) {
                 Ok(v) => v,
                 Err(_) => {
                     println!("LIVE: baris intent bukan JSON; dilewati (fail-closed).");
                     continue;
                 }
             };
-            let intent = match parse_intent(&value) {
+            let intent = match flh_live::parse_intent(&value) {
                 Ok(i) => i,
                 Err(err) => {
                     println!("LIVE: intent tidak valid ({err}); dilewati.");
@@ -148,7 +160,7 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
             }
             handled.insert(intent.id.clone());
 
-            match execute(
+            match execute_with_ledger(
                 &mut bridge,
                 &intent,
                 &cfg.policy,
@@ -157,6 +169,8 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
                 now_ms(),
                 dry_run,
                 receipt_polls,
+                0,
+                &ledger_file,
             ) {
                 Ok(Outcome::Planned {
                     signing_hash,
@@ -165,10 +179,6 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
                     println!(
                         "LIVE PLAN {}: hash={} max_cost={} (tidak ditandatangani)",
                         intent.id, signing_hash, max_cost_raw
-                    );
-                    let _ = append_ledger(
-                        &ledger_file,
-                        &ledger_line(&intent.id, "planned", "dry_run", 0),
                     );
                 }
                 Ok(Outcome::Submitted {
@@ -184,31 +194,29 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
                         "LIVE SENT {}: tx={} gas={} cost={} success={} total_loss={}",
                         intent.id, tx_hash, gas_used, cost_raw, success, loss_today
                     );
-                    let _ = append_ledger(
-                        &ledger_file,
-                        &ledger_line(
-                            &intent.id,
-                            if success { "included" } else { "reverted" },
-                            &tx_hash,
-                            cost_raw,
-                        ),
-                    );
                 }
                 Err(LiveError::Rejected(reasons)) => {
                     let codes: Vec<&str> = reasons.iter().map(|r| r.code()).collect();
                     let joined = codes.join(",");
                     println!("LIVE REJECT {}: {}", intent.id, joined);
-                    let _ = append_ledger(
-                        &ledger_file,
-                        &ledger_line(&intent.id, "rejected", &joined, 0),
+                    let line = format!(
+                        r#"{{"ts_ms":{}, "intent": "{}", "outcome": "rejected", "detail": "{}", "cost_raw": {}}}"#,
+                        now_ms(),
+                        intent.id.replace('"', ""),
+                        joined.replace('"', ""),
+                        0
                     );
+                    let _ = append_ledger(&ledger_file, &line);
                 }
                 Err(err) => {
                     println!("LIVE ERROR {}: {}", intent.id, err);
-                    let _ = append_ledger(
-                        &ledger_file,
-                        &ledger_line(&intent.id, "error", "see-stderr", 0),
+                    let line = format!(
+                        r#"{{"ts_ms":{}, "intent": "{}", "outcome": "error", "detail": "see-stderr", "cost_raw": {}}}"#,
+                        now_ms(),
+                        intent.id.replace('"', ""),
+                        0
                     );
+                    let _ = append_ledger(&ledger_file, &line);
                 }
             }
         }
@@ -217,6 +225,50 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
             println!("LIVE STOP: batas siklus tercapai ({max_cycles}).");
             return 0;
         }
-        std::thread::sleep(std::time::Duration::from_millis(poll_ms));
+        std::thread::sleep(Duration::from_millis(poll_ms));
     }
 }
+
+/// Cek submit recent: query tx per nonce. Kalau hash berbeda/hilang,
+/// stop tanpa blind resend. Ini jembatan M-04 replacement/reorg.
+fn check_replacement<B: ChainBridge>(
+    bridge: &mut B,
+    state: &flh_live::LedgerSummary,
+    now: u64,
+) -> Result<(), i32> {
+    for (id, hash) in &state.hashes {
+        let Some(nonce) = state.nonces.get(id) else {
+            continue;
+        };
+        let Some(submitted_at) = state.submitted_at.get(id) else {
+            continue;
+        };
+        if now.saturating_sub(*submitted_at) > REORG_WINDOW_MS {
+            continue;
+        }
+        match bridge.nonce_tx(*nonce) {
+            Ok(Some(current)) if !current.eq_ignore_ascii_case(hash) => {
+                println!(
+                    "LIVE STOP: replacement/reorg {} nonce={} hash={} -> {}",
+                    id, nonce, hash, current
+                );
+                return Ok(());
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                println!(
+                    "LIVE STOP: submit {} hilang dari pending/latest; operator reconcile",
+                    id
+                );
+                return Ok(());
+            }
+            Err(err) => {
+                println!("LIVE REFUSED: query nonce gagal ({}): {err}", id);
+                return Err(2);
+            }
+        }
+    }
+    Ok(())
+}
+
+const REORG_WINDOW_MS: u64 = 120_000;

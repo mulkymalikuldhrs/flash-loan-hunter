@@ -79,10 +79,38 @@ async function rpc(method, params) {
   return { result: payload?.result ?? null };
 }
 
+function splitCommand(command) {
+  const tokens = [];
+  let current = "";
+  let quoted = false;
+  let tokenStarted = false;
+  for (const ch of command) {
+    if (ch === '"') {
+      quoted = !quoted;
+      tokenStarted = true;
+      continue;
+    }
+    if (ch === " " && !quoted) {
+      if (tokenStarted) {
+        tokens.push(current);
+        current = "";
+        tokenStarted = false;
+      }
+      continue;
+    }
+    current += ch;
+    tokenStarted = true;
+  }
+  if (tokenStarted) tokens.push(current);
+  return quoted ? null : tokens;
+}
+
 function signWithExternal(hash, chainId) {
   return new Promise((resolve) => {
     if (!SIGNER_CMD) return resolve(fail("FLH_SIGNER_CMD belum diset; tidak ada signer"));
-    const [program, ...args] = SIGNER_CMD.split(/\s+/).filter(Boolean);
+    const parts = splitCommand(SIGNER_CMD);
+    if (!parts || parts.length === 0) return resolve(fail("FLH_SIGNER_CMD tidak valid"));
+    const [program, ...args] = parts;
     let child;
     try {
       child = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"] });
@@ -140,6 +168,20 @@ async function handle(request) {
     case "send_raw": {
       if (typeof params.raw !== "string" || !params.raw.startsWith("0x")) return fail("raw wajib hex");
       return rpc("eth_sendRawTransaction", [params.raw]);
+    }
+    case "nonce_tx": {
+      if (!Number.isInteger(params.nonce) || params.nonce < 0) {
+        return fail("nonce wajib integer >= 0");
+      }
+      for (const tag of ["pending", "latest"]) {
+        const block = await rpc("eth_getBlockByNumber", [tag, true]);
+        if (block.error) return block;
+        const tx = (block.result?.transactions ?? []).find(
+          (t) => BigInt(t.nonce) === BigInt(params.nonce),
+        );
+        if (tx) return { result: tx.hash };
+      }
+      return { result: null };
     }
     case "receipt": {
       if (typeof params.hash !== "string") return fail("hash wajib");
