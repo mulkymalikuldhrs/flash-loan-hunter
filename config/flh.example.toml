@@ -1,0 +1,43 @@
+# Contoh konfigurasi FLH (paper-only). Nilai contoh BUKAN rekomendasi.
+# Secret: pakai REFERENSI (env:/keychain:/file:0600), jangan tulis kunci di sini.
+# Default fail-closed: field wajib hilang/tak dikenal -> tolak start.
+
+[app]
+name = "flh"
+env = "paper"
+timezone = "Asia/Jakarta"
+
+[executor]
+poll_ms = 1000
+receipt_polls = 5
+receipt_poll_ms = 250
+max_cycles = 0
+intent_file = "var/flh/intent.jsonl"
+ledger_file = "var/flh/ledger.jsonl"
+dry_run = true
+
+[bridge]
+command = "node tools/flh-bridge/bridge.mjs"
+allowlist_rpc_ids = ["local-fixture"]
+chain_id = 1
+signer_endpoint = "unix:///run/flh-signer.sock"
+signer_secret_ref = "env:FLH_SIGNER_KEY_REF"
+
+[risk]
+min_net_profit = "1000000:6"
+max_gas_or_compute = "2000000:6"
+daily_loss_limit = "100000000:6"
+max_slippage_bps = 50
+freshness_limit_ms = 2000
+
+[ui]
+backend = "egui"
+bind = "127.0.0.1:8787"
+theme = "dark"
+
+[ai]
+enabled = false
+provider = "..."
+model = "..."
+advisory_only = true
+max_proposals_per_cycle = 5

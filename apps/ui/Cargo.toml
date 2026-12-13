@@ -1,0 +1,12 @@
+[package]
+name = "flh-ui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Workspace terpisah: crate inti tetap zero-dependency/offline (ADR-015).
+[workspace]
+
+[dependencies]
+eframe = "0.29"
+toml = "0.8"
