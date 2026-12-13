@@ -1,6 +1,6 @@
 # FLH — Evidence tunggal (rencana, rilis, kesiapan live)
 
-**Status:** dokumen bukti konsolidasi, 2026-11-25.
+- **Status:** dokumen bukti konsolidasi; diperbarui 2026-12-13 dengan baseline 270/22, current 292/22 (2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2 + 1 test runner helper T1.2 + 1 test rejected logging T1.2 + 2 test run_live bridge T1.2 + 2 test boundary T1.2), H-01 closed, H-02..H-06/M-01..M-12, master plan, dan penilaian shipping/profit readiness.
 **Provenance:** blueprint v0.4 (sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`).
 Blue print tetap source of truth tunggal (§12.13); dokumen ini tidak membuat aturan baru dan tidak
 mengubah kebijakan risiko. Isi bagian 2–4 dipindahkan **verbatim** dari file asalnya agar tidak ada
@@ -13,6 +13,9 @@ informasi yang hilang.
 | `docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md` | Source of truth (verbatim, hash-pinned) |
 | `docs/evidence/SPEC-CONTRACT.md` | Kontrak API antar-crate (dirujuk 15 file sumber) |
 | `docs/decisions/ADR-001-012-DRAFT-PACK.md` | 12 keputusan terbuka (status proposed) |
+| `docs/plans/FLH-100-MASTER-PLAN.md` | Master plan 100% / shipping candidate / profit readiness |
+| `docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md` | Audit 2026-12-13: H-01..H-06/M-01..M-12, baseline 270/22, drift docs; catatan post-audit M-01/H-01 |
+| `docs/evidence/BASELINE-2026-12-13.md` | Baseline reproducible 2026-12-13 (270/22 sebelum 2 test H-01; current 292/22) |
 | `docs/EVIDENCE.md` | **Dokumen ini** — rencana kerja, rilis 0.1.0, kesiapan live |
 
 ---
@@ -30,19 +33,21 @@ versi 0.1.0 dan mengisi dua limit yang sebelumnya dinyatakan "ditegakkan di luar
 
 ## 1. Ringkasan status
 
-| Komponen | Status | Bukti |
+| Komponen | Status (2026-12-13) | Bukti |
 |---|---|---|
-| Kill switch runtime (FR-13) | **Tersambung** — sumber file `FLH_KILL_SWITCH`, fail-closed | `apps/executor/src/guard.rs` (`kill_switch_from_control`), 4 unit test |
-| Limit kerugian harian (`daily_loss_limit`) | **Ditegakkan** — budget harian UTC, rollover otomatis | `DailyLossBudget`, 4 unit test |
-| Batas slippage (`max_slippage_bps`) | **Ditegakkan** — basis poin fixed-point, decimals mismatch ditolak | `slippage_bps` / `within_slippage`, 2 unit test |
-| Penekan submission duplikat (FR-09) | **Tersedia** sebagai pembungkus broadcaster | `crates/broadcaster` (`IdempotencyGuard`), 3 unit test |
+| Kill switch runtime (FR-13) | **Runtime re-read (H-01 fixed 2026-12-13)** — `FLH_KILL_SWITCH` dibaca ulang setiap siklus; hilang/tidak terbaca → engaged fail-closed | `runner.rs:reload_kill_switch`, `main.rs` path; 2 unit test; dynamic plan→stop; H-01 closed; M-01 separate |
+| Limit kerugian harian (`daily_loss_limit`) | **Didefinisikan, belum dihubungkan** — `DailyLossBudget` ada di guard, tapi tidak dipanggil runner | `guard.rs:90-188`; grep definition/tests only; H-02 |
+| Batas slippage (`max_slippage_bps`) | **Didefinisikan, belum dipanggil di `decide`** — helper ada, tapi live tidak memakainya | `live.rs:131-227`; `guard.rs:193-209`; H-04 |
+| Penekan submission duplikat (FR-09) | **Available sebagai pembungkus, belum dihubungkan ke jalur live** | `crates/broadcaster/src/lib.rs:209-254` (tests only); H-03; restart replan intent |
 | Konfigurasi live bertipe (limit, approval, signer, RPC) | **Tersedia** — parser strict, tanpa echo nilai | `apps/executor/src/config.rs`, 8 unit test |
-| Checklist pra-aktivasi (`--preflight`) | **Tersedia** — 14 pemeriksaan, exit 0 hanya bila semua lulus | `guard::preflight`, 5 unit test |
+| Checklist pra-aktivasi (`--preflight`) | **Tersedia** — 14 pemeriksaan, exit 0 hanya bila semua lulus; tapi bisa READY dengan config yang live reject (H-04) | `guard::preflight`, 5 unit test; `:6` 14/14 PASS; live `:6` REJECT |
 | Signing transaksi | **Tidak ada** — `NoopSigner` selalu menolak (§8.1) | `crates/signing-interface` |
 | Broadcast on-chain | **Tidak ada** — hanya `MockBroadcaster`, tanpa jaringan | `crates/broadcaster` |
 | Ingesti RPC live | **Tidak ada** — fixture/replay offline saja (ENV-03) | `crates/ingestion` |
 | Adapter protokol pilot | **BLOCKED** — menunggu ADR-002/003 + verifikasi deployment | `docs/decisions/ADR-001-012-DRAFT-PACK.md` |
 | Audit/audit pihak ketiga | **Belum ada** | — |
+
+**Status dokumen:** README/CHANGELOG/EVIDENCE lama menyimpan 207/21 dan 232/21; actual 2026-12-13 **292/22** (20 crate + 2 apps); baseline 270/22 sebelum penambahan test H-01/T1.1. H-01 closed; H-02..H-06/M-02..M-12; M-01 closed; shipping candidate dan profit-ready **NO-GO**. Lihat `docs/plans/FLH-100-MASTER-PLAN.md` dan `BASELINE-2026-12-13.md`.
 
 Kesimpulan jujur: repo ini **siap sebagai gate dan rangka kerja**, belum siap sebagai bot trading
 live. Jarak yang tersisa bukan kode di repo ini, melainkan keputusan owner + komponen di luar repo
@@ -132,22 +137,28 @@ Semua item di bawah **tidak** dapat dipenuhi dari dalam repo ini dan tidak diisi
 
 Sampai kedelapan item itu ada, pernyataan yang benar adalah: **gate siap, eksekusi live belum ada.**
 
-## 5. Bukti verifikasi (2026-11-25)
+## 5. Bukti verifikasi (2026-12-13)
 
-| Pemeriksaan | Hasil |
+| Pemeriksaan | Hasil (2026-12-13) |
 |---|---|
-| `cargo test --offline` | **232 passed / 0 failed** (207 baseline + 25 baru) |
-| `cargo clippy --offline --all-targets -- -D warnings` | bersih |
+|| `cargo test --offline --locked` | **292 passed / 0 failed** dev dan release (22 package; 0 ignored/skipped); baseline 270 sebelum 2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2 |
+| `cargo clippy --offline --locked --all-targets -- -D warnings` | bersih |
 | `cargo fmt --all -- --check` | bersih |
-| Dependency eksternal | **0** (`Cargo.lock` tetap 21 paket `flh-*`) |
+| Dependency eksternal | **0** (`Cargo.lock` 22 paket `flh-*`) |
 | Default tanpa env | `EXECUTOR REFUSED: disabled-by-default` → exit 2 |
 | Config + enable tanpa kontrol kill | `EXECUTOR REFUSED: kill switch control not configured` → exit 2 |
 | Kill switch `engaged` | `EXECUTOR REFUSED: kill switch engaged (FR-13)` → exit 2 |
 | Kill switch `disengaged` + config lengkap | `EXECUTOR START PERMITTED (readiness gate only)` → exit 0 |
 | `--preflight` tanpa env | `NOT READY — 14 pemeriksaan gagal` → exit 2 |
-| `--preflight` dengan config lengkap | `READY` → exit 0 |
+| `--preflight` config `:6` lengkap | `READY` → exit 0, **tetapi** live `:6` REJECT `native_decimals,daily_loss_limit` (H-04) |
+| Live dry-run `:18` + fresh intent | `LIVE PLAN ... max_cost=500000000000000 (tidak ditandatangani)` |
+| Bridge unit tests | **5 pass / 0 fail** (M-01 closed: `SIGNER_CMD` quoted args, path ber-spasi, fail-closed kutip tidak konsisten) |
+| H-01 dynamic | Dinamik dry-run: `LIVE PLAN cand-1` setelah snapshot/budget valid, lalu `FLH_KILL_SWITCH` diubah ke `engaged` saat proses jalan → `LIVE STOP: kill switch engaged (runtime re-read).`; 2 unit test reload; exit 0, tanpa signing/sending. Tidak lagi "tidak merespons engage mid-run" |
+| H-02 pre-send error | `see-stderr`, `cost_raw:0`; post-send loss/NoReceipt statis/partial |
+| H-03 restart | replan intent sama; dua baris `planned` |
+| H-04/H-05/H-06 | Confirmed static/dynamic; H-06 docs drift 207/232/270/22 |
 
-Tidak ada transaksi, key, atau panggilan jaringan yang dijalankan pada verifikasi ini.
+Tidak ada transaksi, key, atau panggilan jaringan yang dijalankan pada verifikasi ini. Baseline detail: `BASELINE-2026-12-13.md`; audit: `FLH-AUDIT-REPORT-2026-12-13.md`; master plan: `docs/plans/FLH-100-MASTER-PLAN.md`.
 
 ---
 
@@ -454,3 +465,42 @@ Blueprint menetapkan dirinya sebagai satu-satunya sumber rancangan/README/change
 - [ ] Release gates §10 terpenuhi dan terekam; tidak ada klaim tanpa bukti.
 - [ ] Scan secret: tidak ada secret di manifest, log, atau artefak (R9).
 - [ ] Persetujuan rilis oleh owner terekam (§10; tanpa persetujuan manusia tidak ada merge/deploy/live promotion).
+
+---
+
+## 12. Master plan 100% / shipping candidate / profit readiness (2026-12-13)
+
+**Master plan:** `docs/plans/FLH-100-MASTER-PLAN.md` (492 lines, 67,747 B, v1.2 core + v1.3 delta; T0.6 review log; synced with workspace copy `FLH-MASTER-PLAN-2026-12-13.md`).
+**Audit:** `FLH-AUDIT-REPORT-2026-12-13.md`; **baseline:** `BASELINE-2026-12-13.md`; **M-01 fix:** `CHANGE-RECORD-bridge-m01-20261213.md`; **H-01 fix:** `CHANGE-RECORD-executor-h01-20261213.md`.
+**Status:** prototype gated / 292/22 (baseline 270/22 sebelum 2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2); H-01 closed; H-02..H-06/M-02..M-12 terbuka/sebagian; M-01 closed; **shipping candidate NO-GO**; **profit-ready NO-GO**.
+
+### 12.1 Peta tahap dan task
+
+| Fase | Tujuan | Task utama | Status |
+|---|---|---|---|
+| 0 | Governance/riset/verifikasi/dokumentasi | T0.1-T0.7 | T0.2-T0.5 COMPLETE; T0.1 PROPOSED; T0.6 COMPLETE (13 findings/10 must-fix; master §12.1); T0.7 docs pass |
+| 1 | Fondasi state/ledger/kill/config/types | T1.1-T1.5 | Belum |
+| 2 | Intent/state-before-send/idempotency/reconciliation/bridge/e2e | T2.1-T2.5 | Belum |
+| 3 | Adapter/receiver/simulator/testnet | T3.1-T3.5 | Belum |
+| 4 | Security/docs/re-audit | T4.1-T4.3 | Belum |
+| 5 | Shipping candidate/artifacts/manifest/review | T5.1-T5.4 | Belum (NO-GO) |
+| 6 | Mainnet/expansion/AI (separate) | T6.1-T6.3 | Tidak dieksekusi |
+
+**Gate maju:** Fase 0 dokumen → Fase 1 state/kill/ledger/config → Fase 2 H-01..H-05 retest + e2e/CI → Fase 3 pilot scope/receiver/simulator/adapter/testnet/drills → Fase 4 security/docs/re-audit → T5 shipping candidate. Jangan set `FLH_DRY_RUN=0` sebelum Fase 2/3 gates dan owner approval. Mainnet/G8 terpisah.
+
+### 12.2 Shipping candidate (local; bukan publish/deploy/mainnet)
+
+Gagasan: build release, full tests/e2e, H-01..H-06 retest, security/docs/re-audit, release manifest tanpa TBD, rollback/incident, owner approval. **Status: NO-GO.** Build/test bersih tidak cukup; H-01..H-06, e2e, security review, docs consistency, manifest, dan owner approval belum lengkap. Release dengan bidang TBD = bukan rilis.
+
+### 12.3 Profit readiness (“ready to make profit” — bukan jaminan)
+
+Definisi: bisa mengukur edge net positif setelah semua biaya dan kegagalan, dengan loss/kontrol yang terukur dan operasional siap. **Status: NO-GO** — belum ada ukuran edge net/gas-kompetisi, state/reconciliation/loss budget, testnet actual, security/audit, ops, legal/capital. Build/test green tidak memadai. Ukuran berikutnya: P1 read-only/fixture → T1/T2 → testnet faucet/approved small funds dengan biaya nyata; lalu skor/criteria. Profit tetap tidak dijamin.
+
+### 12.4 Temuan H/M yang terkait
+
+- H-01 start-only kill → T1.3; **FIXED 2026-12-13** (`CR-FLH-20261213-03`): runtime re-read + fail-closed reload + 2 unit test + dynamic plan→stop. H-02 loss/reconciliation → T1.1/T1.2/T2.2/T2.3; H-03 idempotency unwired → T1.2/T2.2; H-04 intent/preflight mismatch → T1.5/T2.1; H-05 bridge allowlist/chain/signer → T2.4; H-06 docs drift → T0.7/T4.2.
+- M-01 quoting path → T2.4; **FIXED 2026-12-13** via quoted-arg parser + path-with-space test (`CR-FLH-20261213-02`); M-12 exit code reject/error → T2.3/T1.4.
+- M-02..M-07 coverage (e2e, delay, replay, JSON/Keccak/EIP-1559) → T1.2/T2.2/T2.5/T3.3/T4.1.
+- M-08..M-12 toolchain/CI/ledger/shutdown/exit → T1.4/T2.3/T4.2.
+
+**Owner decisions:** chain/venue/strategy (two-engine vs one-chain override); fee payer/funding/faucet vs real; signer/KMS; receiver/program; simulation/data/state/kill latency/M-scope; audit scope/budget/timeline; limits; review/legal; confirm “shipping” = local candidate. **Next:** owner approval, T1-T4; no live/keys/funds without explicit authorization.

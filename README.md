@@ -1,22 +1,20 @@
 # FLASH LOAN HUNTER
 
-![Blueprint v0.4](https://img.shields.io/badge/blueprint-v0.4-243447) | ![status: skeleton — TIDAK live](https://img.shields.io/badge/status-skeleton%20%2F%20NOT%20live-C6866A) | ![rust 1.100.0 — gates verified](https://img.shields.io/badge/rust-1.100.0%20gates%20verified-3AAFA9) | ![license: TBD owner](https://img.shields.io/badge/license-TBD-lightgrey)
+![Blueprint v0.4](https://img.shields.io/badge/blueprint-v0.4-243447) | ![status: gated prototype — BUKAN live/production/audited](https://img.shields.io/badge/status-gated%20prototype%20BUKAN%20live%20production%20audited-F9A825) | ![rust 1.100.0 — gates verified](https://img.shields.io/badge/rust-1.100.0%20gates%20verified-3AAFA9) | ![license: TBD owner](https://img.shields.io/badge/license-TBD-lightgrey)
 
-![banner — Flash Loan Hunter](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/banner.svg)
+![banner — Flash Loan Hunter](docs/assets/banner.svg)
 
-*(Animasi di atas adalah SVG + SMIL tanpa JavaScript. Bila viewer tidak merender SMIL, gunakan fallback statis: [https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/banner.png](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/banner.png).)*
+*(Animasi di atas adalah SVG + SMIL tanpa JavaScript. Bila viewer tidak merender SMIL, gunakan fallback statis: [docs/assets/banner.png](docs/assets/banner.png).)*
 
 ---
 
 ## Status — pernyataan jujur
 
-> **Status: blueprint/rancangan saja.** Belum ada implementasi, audit, pengujian, deployment, atau transaksi live yang diklaim oleh repositori ini. *(verbatim dari blueprint v0.4 §20 — "README proyek (tertanam dalam source of truth)")*
+> **Status: prototip gated / prototype — BUKAN live, BUKAN produksi, BUKAN audited.** Build offline terverifikasi 2026-12-13: **292 test / 22 package**, clippy/fmt bersih, executor default exit 2. Jalur live/PLAN ada di `crates/live` + `tools/flh-bridge`, tetapi signing/broadcast on-chain **tidak ada**; executor tetap disabled-by-default dan fail-closed. H-01 closed (runtime re-read); H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **belum**. [VERIFIED di clone Desktop]
 
-- Dokumen ini **BUKAN** bukti bahwa bot sudah dibuat, dites, diaudit, atau menghasilkan profit (§12.1).
-- Verifikasi build (2026-11-22, integrator): cargo/rustc **1.100.0** (`~/.cargo/bin`) — gerbang penuh dijalankan dan **diulang dari kondisi bersih (`cargo clean`) dengan hasil identik**: `cargo build --offline` OK · `cargo test --offline` **207 passed / 0 failed** · `cargo clippy --all-targets -- -D warnings` bersih · `cargo fmt --check` bersih (bukti: docs/evidence/RELEASE-0.1.0.md).
-- Status build skeleton: **terverifikasi pada tingkat skeleton** — 21 paket (19 crate + 2 apps) kompilasi, 207 unit test lulus, 0 dependency eksternal (offline-buildable, ENV-04).
-- Yang TIDAK diklaim: tidak ada verifikasi on-chain, tidak ada endpoint live, tidak ada uji protokol nyata, tidak ada audit — semua tetap fail-closed (executor menolak jalan by default; scanner default policy = reject-all).
-- Tidak ada klaim profit, tidak ada endpoint live, tidak ada secret, dan tidak ada instruksi install/run di README ini — perintah install/run **sengaja tidak dicantumkan** sampai repo dan toolchain resmi ditetapkan (§20).
+- Build: `cargo build --offline --locked` OK; `cargo test --offline --locked` **292 passed / 0 failed** dev dan release; clippy `-D warnings` bersih; `cargo fmt --check` bersih; **0 dependency eksternal**; **22 package (20 crate + 2 apps)**. [VERIFIED 2026-12-13]
+- Yang TIDAK diklaim: tidak ada verifikasi on-chain, tidak ada endpoint live, tidak ada uji protokol nyata, tidak ada audit, tidak ada jaminan profit. Live sign/broadcast tidak ada; default reject-all/disabled.
+- Dokumen lama 207/21 dan 232/21 adalah historis/skeleton; actual sekarang **292/22**.
 
 ## Deskripsi
 
@@ -26,9 +24,9 @@ Flash Loan Hunter direncanakan sebagai **sistem multi-chain (EVM + Solana)** yan
 
 ## Gambar cara kerja
 
-![Cara kerja — Flash Loan Hunter](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/assets/flow-diagram.png)
+![Cara kerja — Flash Loan Hunter](docs/assets/flow-diagram.png)
 
-Sumber interaktif: [https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/diagrams/flow-diagram.html](https://gitlab.com/mulkymalikuldhr/flash-loan-hunter/-/raw/main/docs/diagrams/flow-diagram.html) — alur mengikuti blueprint §6.1 (diagram alur logis) + 11 komponen §6.3, layout phased vertical, termasuk panel AI Advisory Plane (read-only, tanpa jalur ke signer/key/submit) dan pita kill switch pada fase eksekusi.
+Sumber interaktif: [docs/diagrams/flow-diagram.html](docs/diagrams/flow-diagram.html) — alur mengikuti blueprint §6.1 (diagram alur logis) + 11 komponen §6.3, layout phased vertical, termasuk panel AI Advisory Plane (read-only, tanpa jalur ke signer/key/submit) dan pita kill switch pada fase eksekusi.
 
 ## Prinsip proyek (§20) + 10 larangan keras
 
@@ -55,76 +53,88 @@ Struktur target mengikuti blueprint §6.4 — **seluruh 21 paket sudah ada di di
 
 ```text
 flash-loan-hunter/
-├── Cargo.toml                    # workspace — skeleton FLH-02
+├── Cargo.toml                    # workspace — 22 package (20 crate + 2 apps)
 ├── README.md
 ├── CHANGELOG.md
 ├── AGENTS.md                     # verbatim §7.4
-├── crates/                       # 19 crate (skeleton)
-│   ├── domain/                   # tipe uang, chain, token, candidate, policy result
-│   ├── registry/                 # deployment/token/venue allowlists + versioning
-│   ├── ingestion/                # event, polling, checkpoints, freshness
-│   ├── evm-engine/               # Alloy provider, nonce, gas, tx lifecycle
-│   ├── solana-engine/            # Solana client, accounts, instructions, blockhash
+├── crates/                       # 20 crate
+│   ├── domain/
+│   ├── registry/
+│   ├── ingestion/
+│   ├── evm-engine/
+│   ├── solana-engine/
 │   ├── adapter-aave/
 │   ├── adapter-balancer/
 │   ├── adapter-uniswap-v2/
 │   ├── adapter-uniswap-v3/
 │   ├── adapter-kamino/
-│   ├── adapter-solend/           # nonaktif sampai deployment diverifikasi
-│   ├── simulator/                # simulasi transaksi penuh + stress
-│   ├── strategy/                 # discovery/route search deterministik
-│   ├── risk-policy/              # allowlists, limits, net-profit threshold, kill switch
-│   ├── signing-interface/        # abstraksi signing; tidak menyimpan key
-│   ├── broadcaster/              # RPC/relay adapter
-│   ├── reconciliation/           # receipt/signature, realized PnL
-│   ├── ai-advisory/              # provider config; no signing capability
-│   └── telemetry/                # traces, metrics, redacted logs
+│   ├── adapter-solend/
+│   ├── simulator/
+│   ├── strategy/
+│   ├── risk-policy/
+│   ├── signing-interface/
+│   ├── broadcaster/
+│   ├── reconciliation/
+│   ├── ai-advisory/
+│   ├── telemetry/
+│   └── live/                     # gated live/PLAN; 38 tests
 ├── apps/
-│   ├── scanner/                  # mode read-only
-│   └── executor/                 # disabled by default; policy-gated
+│   ├── scanner/                  # read-only; default reject-all
+│   └── executor/                 # disabled by default; 27 tests
+├── tools/
+│   └── flh-bridge/               # RPC/signer bridge; 5/5 tests (M-01 closed)
 └── docs/
-    ├── decisions/                # ADR (ADR-001-012-DRAFT-PACK.md)
-    ├── evidence/                 # WORK-PLAN, SPEC-CONTRACT, RELEASE-TEMPLATE
-    ├── runbooks/                 # diisi FLH-20 (belum ada)
-    ├── protocol-registry/        # diisi FLH-01 lanjutan (belum ada)
+    ├── decisions/                # ADR-001-012 draft; ADR-013/014 setelah keputusan
+    ├── evidence/                 # EVIDENCE, baseline, release/change record, work plan index
+    ├── plans/                    # FLH-100-MASTER-PLAN.md
+    ├── runbooks/                 # pause/kill/restart/recovery/rollback/incident (diperbarui)
+    ├── protocol-registry/        # registry pilot/status (setelah T3.1)
     ├── assets/                   # banner.svg + banner.png
     └── diagrams/                 # flow-diagram.html (+ PNG)
 ```
 
 ## Status implementasi
 
-Status per 2026-11-22: **skeleton terverifikasi** — `cargo build/test/clippy/fmt --offline` lulus penuh (207 tests, 0 failed, 0 external dependency). Status ini = skeleton berfungsi pada fixture offline; BUKAN verifikasi protokol/on-chain (itu butuh ADR + bukti deployment).
+Status per 2026-12-13: **prototype gated terverifikasi** — `cargo build/test/clippy/fmt --offline` lulus penuh (280 tests, 0 failed, 0 external dependency, 22 package). Status ini = fixture/offline/build gate; BUKAN verifikasi protokol/on-chain, audit, atau live (itu butuh ADR + bukti deployment + penutupan H-02..H-06). H-01 closed; M-01 closed.
 
-| Komponen | Status |
+| Komponen | Status (2026-12-13) |
 |---|---|
-| crates/domain | skeleton verified — 22 tests |
-| crates/registry | skeleton verified — 9 tests |
-| crates/ingestion | skeleton verified — 7 tests |
-| crates/simulator | skeleton verified — 15 tests |
-| crates/strategy | skeleton verified — 10 tests |
-| crates/risk-policy | skeleton verified — 23 tests |
-| crates/signing-interface | skeleton verified — 11 tests |
-| crates/broadcaster | skeleton verified — 5 tests |
-| crates/reconciliation | skeleton verified — 8 tests |
-| crates/ai-advisory | skeleton verified — 20 tests |
-| crates/telemetry | skeleton verified — 7 tests |
-| crates/evm-engine | skeleton verified — 3 tests |
-| crates/solana-engine | skeleton verified — 3 tests |
-| crates/adapter-aave | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-balancer | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-uniswap-v2 | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-uniswap-v3 | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-kamino | skeleton verified — 9 tests · status Unsupported |
-| crates/adapter-solend | skeleton verified — 9 tests · **inactive** s/d verifikasi deployment |
-| apps/scanner | skeleton verified — 4 tests · default policy fail-closed (reject-all) |
-| apps/executor | skeleton verified — 5 tests · **disabled by default** (exit 2 tanpa config+enable) |
+| crates/domain | verified — 22 tests |
+| crates/registry | verified — 9 tests |
+| crates/ingestion | verified — 7 tests; fixture/replay offline only |
+| crates/evm-engine | verified — 3 tests |
+| crates/solana-engine | verified — 3 tests |
+| crates/adapter-aave | verified — 10 tests; status Unsupported |
+| crates/adapter-balancer | verified — 9 tests; Unsupported |
+| crates/adapter-uniswap-v2 | verified — 9 tests; Unsupported |
+| crates/adapter-uniswap-v3 | verified — 9 tests; Unsupported |
+| crates/adapter-kamino | verified — 9 tests; Unsupported |
+| crates/adapter-solend | verified — 9 tests; inactive s/d verifikasi deployment |
+| crates/simulator | verified — 15 tests; fixture/accounting model |
+| crates/strategy | verified — 10 tests |
+| crates/risk-policy | verified — 23 tests |
+| crates/signing-interface | verified — 11 tests; no key |
+| crates/broadcaster | verified — 8 tests; IdempotencyGuard available but unwired (H-03) |
+| crates/reconciliation | verified — 8 tests; not wired to executor (H-02) |
+| crates/ai-advisory | verified — 20 tests; read-only default |
+| crates/telemetry | verified — 7 tests |
+| crates/live | verified — 38 tests; gated live/PLAN path, no signing/broadcast |
+| apps/scanner | verified — 4 tests; default policy fail-closed (reject-all) |
+| apps/executor | verified — 37 tests; **disabled by default** (exit 2); H-01 closed; H-02..H-04 open |
+
+**Audit/status:** H-01 closed; H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **NO-GO**. Lihat `docs/EVIDENCE.md`, `docs/plans/FLH-100-MASTER-PLAN.md`, dan `docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md`.
 
 ## Roadmap, keputusan, kontrak
 
-- **Roadmap / work breakdown (21 task FLH-01..FLH-21):** [docs/evidence/WORK-PLAN.md](docs/evidence/WORK-PLAN.md)
-- **Keputusan terbuka (ADR-001..012, status proposed):** [docs/decisions/ADR-001-012-DRAFT-PACK.md](docs/decisions/ADR-001-012-DRAFT-PACK.md)
-- **Kontrak API antar-crate:** [docs/evidence/SPEC-CONTRACT.md](docs/evidence/SPEC-CONTRACT.md)
-- **Template release manifest (§18.2):** [docs/evidence/RELEASE-TEMPLATE.md](docs/evidence/RELEASE-TEMPLATE.md)
+- **Master plan 100% / shipping candidate:** [docs/plans/FLH-100-MASTER-PLAN.md](docs/plans/FLH-100-MASTER-PLAN.md) — tahap 0-6, peta komponen/tugas, shipping candidate, profit-readiness.
+- **Audit 2026-12-13:** [docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md](docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md) — H-01..H-06/M-01..M-12, baseline 270/22, current 292/22, drift docs.
+- **Rencana renovasi live:** task-level ada di `docs/plans/FLH-100-MASTER-PLAN.md` (T1-T4 dan gate); file eksekusi internal tidak dipublikasikan.
+- **Riset:** ringkasan/evidence di `docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md`; raw research internal tidak dipublikasikan.
+- **Work breakdown legacy 21 task FLH-01..FLH-21:** [docs/evidence/WORK-PLAN.md](docs/evidence/WORK-PLAN.md) (index + EVIDENCE §2; bukan source of truth).
+- **Keputusan terbuka (ADR-001..012, status proposed):** [docs/decisions/ADR-001-012-DRAFT-PACK.md](docs/decisions/ADR-001-012-DRAFT-PACK.md); ADR-013/014 setelah owner approval.
+- **Kontrak API antar-crate:** [docs/evidence/SPEC-CONTRACT.md](docs/evidence/SPEC-CONTRACT.md).
+- **Template release manifest:** [docs/evidence/RELEASE-TEMPLATE.md](docs/evidence/RELEASE-TEMPLATE.md).
+- **Release v0.1.0 historis:** [docs/evidence/RELEASE-0.1.0.md](docs/evidence/RELEASE-0.1.0.md) (207/21 skeleton; catatan rekonsiliasi 270/22).
 
 ## Navigasi blueprint
 

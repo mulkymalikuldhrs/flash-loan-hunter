@@ -10,3 +10,6 @@ node_modules/
 .run-lock
 *.db
 state/
+
+# graphify regenerable output
+graphify-out/
