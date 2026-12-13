@@ -198,9 +198,12 @@ ADR live, signer/KMS, security review) tidak dilewati.
 ### Status implementasi (2026-12-13)
 
 Scaffold `apps/ui` (egui 0.29, workspace terpisah) sudah dibangun dan diverifikasi: `cargo build`,
-`cargo test` (1 passed: contoh config parse + paper/dry_run/advisory_only/secret ref),
-`cargo clippy -- -D warnings` bersih, `cargo fmt --check` bersih, dan `--dump` menampilkan
-`env=paper dry_run=true advisory_only=true signer_secret_ref=env:FLH_SIGNER_KEY_REF`.
-Workspace inti **tidak berubah**: tetap 292/0, zero-dependency/offline. AI agent dan fungsionalitas
-eksekusi masih fase berikutnya (bukan stub; belum diklaim jalan). Push remote masih terblokir
-(GitHub 403; GitLab/Codeberg hang) — 5 commit sebelumnya belum ter-push.
+`cargo test` (**2 passed**: contoh config parse + paper/dry_run/advisory_only/secret ref, dan
+kill-switch fail-closed classification), `cargo clippy -- -D warnings` bersih, `cargo fmt --check`
+bersih, dan `--dump` menampilkan `env=paper dry_run=true advisory_only=true
+signer_secret_ref=env:FLH_SIGNER_KEY_REF kill=not configured (fail-closed...)`.
+Fitur UI: auto-refresh 2s (config/ledger), panel **kill switch** (klasifikasi fail-closed sama
+dengan guard), **ledger tail**, dan **editor konfigurasi** (Validate/Save, aman untuk paper).
+Workspace inti **tidak berubah**: tetap 292/0, zero-dependency/offline. Engine agen proposal-only
+(desain di §5) masih fase berikutnya — belum jadi klaim. Push remote masih terblokir
+(GitHub 403; GitLab/Codeberg hang).

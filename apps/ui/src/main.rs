@@ -25,44 +25,131 @@ fn i(v: Option<&toml::Value>) -> String {
         .unwrap_or_else(|| "-".to_string())
 }
 
+/// Kelasifikasi kill switch dari isi file kontrol (sumber: guard.rs / main.rs).
+/// None = env FLH_KILL_SWITCH tidak diset -> fail-closed.
+fn classify_kill(content: Option<&str>) -> String {
+    match content {
+        None => "not configured (fail-closed: executor refuses)".to_string(),
+        Some(t) if t.trim().is_empty() => "ENGAGED (empty = fail-closed)".to_string(),
+        Some(t) if t.trim_start().starts_with("disengaged") => {
+            let note = t.trim_start()["disengaged".len()..].trim();
+            if note.is_empty() {
+                "ENGAGED (disengaged tanpa catatan = fail-closed)".to_string()
+            } else {
+                "DISENGAGED".to_string()
+            }
+        }
+        Some(t) if t.trim_start().starts_with("engaged") => "ENGAGED".to_string(),
+        Some(_) => "ENGAGED (unrecognized = fail-closed)".to_string(),
+    }
+}
+
+fn kill_status() -> String {
+    match std::env::var_os("FLH_KILL_SWITCH") {
+        Some(p) => match std::fs::read_to_string(Path::new(&p)) {
+            Ok(t) => classify_kill(Some(&t)),
+            Err(e) => format!("read error: {e} (fail-closed)"),
+        },
+        None => classify_kill(None),
+    }
+}
+
+fn ledger_tail(config: &toml::Value, n: usize) -> String {
+    let Some(p) = get(config, "executor.ledger_file").and_then(|v| v.as_str()) else {
+        return "-".to_string();
+    };
+    if p.is_empty() || p == "-" {
+        return "-".to_string();
+    }
+    match std::fs::read_to_string(p) {
+        Ok(text) => {
+            let lines: Vec<&str> = text.lines().collect();
+            if lines.is_empty() {
+                return "(kosong)".to_string();
+            }
+            let start = lines.len().saturating_sub(n);
+            format!(
+                "{} baris; terakhir:\n{}",
+                lines.len(),
+                lines[start..].join("\n")
+            )
+        }
+        Err(e) => format!("read error: {e}"),
+    }
+}
+
 struct UiApp {
     path: PathBuf,
     value: toml::Value,
+    config_text: String,
+    ledger: String,
     status: String,
+    last_refresh: std::time::Instant,
 }
 
 impl UiApp {
     fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => match toml::from_str::<toml::Value>(&text) {
-                Ok(value) => UiApp {
-                    path: path.to_path_buf(),
-                    value,
-                    status: "loaded".to_string(),
-                },
-                Err(e) => UiApp {
-                    path: path.to_path_buf(),
-                    value: toml::Value::Table(Default::default()),
-                    status: format!("parse error: {e}"),
-                },
-            },
-            Err(e) => UiApp {
-                path: path.to_path_buf(),
-                value: toml::Value::Table(Default::default()),
-                status: format!("read error: {e}"),
-            },
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let value: toml::Value =
+            toml::from_str(&text).unwrap_or_else(|_| toml::Value::Table(Default::default()));
+        let ledger = ledger_tail(&value, 5);
+        let status = if text.is_empty() {
+            "kosong".to_string()
+        } else {
+            "loaded".to_string()
+        };
+        UiApp {
+            path: path.to_path_buf(),
+            value,
+            config_text: text,
+            ledger,
+            status,
+            last_refresh: std::time::Instant::now(),
         }
     }
 
-    fn reload(&mut self) {
-        let fresh = Self::load(&self.path);
-        self.status = fresh.status;
-        self.value = fresh.value;
+    fn refresh_dynamic(&mut self) {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) => {
+                if let Ok(v) = toml::from_str::<toml::Value>(&text) {
+                    self.value = v;
+                }
+                self.ledger = ledger_tail(&self.value, 5);
+                self.status = "re-read".to_string();
+            }
+            Err(e) => self.status = format!("read error: {e}"),
+        }
+    }
+
+    fn validate(&self) -> Result<toml::Value, String> {
+        toml::from_str::<toml::Value>(&self.config_text).map_err(|e| format!("parse error: {e}"))
+    }
+
+    fn save(&mut self) -> String {
+        match self.validate() {
+            Ok(v) => {
+                self.value = v;
+                match std::fs::write(&self.path, &self.config_text) {
+                    Ok(_) => {
+                        self.ledger = ledger_tail(&self.value, 5);
+                        format!("saved: {}", self.path.display())
+                    }
+                    Err(e) => format!("write error: {e}"),
+                }
+            }
+            Err(e) => e,
+        }
     }
 }
 
 impl eframe::App for UiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.last_refresh.elapsed() >= std::time::Duration::from_secs(2) {
+            self.refresh_dynamic();
+            self.last_refresh = std::time::Instant::now();
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.heading("FLH — dashboard paper");
             ui.label(format!("config: {}", self.path.display()));
@@ -149,10 +236,32 @@ impl eframe::App for UiApp {
                     ));
                 });
 
-                ui.add_space(8.0);
-                if ui.button("Reload config").clicked() {
-                    self.reload();
-                }
+                egui::CollapsingHeader::new("system (kill switch & ledger)").show(ui, |ui| {
+                    ui.label(format!("kill: {}", kill_status()));
+                    ui.label(self.ledger.clone());
+                });
+
+                egui::CollapsingHeader::new("editor konfigurasi (paper)").show(ui, |ui| {
+                    ui.label("Edit lalu Validate/Save. Jangan tempel secret di sini (pakai referensi/keychain).");
+                    egui::TextEdit::multiline(&mut self.config_text)
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    ui.horizontal(|ui| {
+                        if ui.button("Validate").clicked() {
+                            self.status = match self.validate() {
+                                Ok(_) => "valid TOML".to_string(),
+                                Err(e) => e,
+                            };
+                        }
+                        if ui.button("Save").clicked() {
+                            self.status = self.save();
+                        }
+                        if ui.button("Reload file").clicked() {
+                            self.config_text = std::fs::read_to_string(&self.path).unwrap_or_default();
+                            self.refresh_dynamic();
+                        }
+                    });
+                });
             });
         });
     }
@@ -176,6 +285,7 @@ fn main() -> eframe::Result<()> {
             "signer_secret_ref={}",
             s(get(&app.value, "bridge.signer_secret_ref"))
         );
+        println!("kill={}", kill_status());
         return Ok(());
     }
 
@@ -193,6 +303,8 @@ fn main() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::classify_kill;
+
     #[test]
     fn example_config_parses_and_is_paper() {
         let text = include_str!("../../../config/flh.example.toml");
@@ -204,5 +316,15 @@ mod tests {
             value["bridge"]["signer_secret_ref"].as_str().unwrap(),
             "env:FLH_SIGNER_KEY_REF"
         );
+    }
+
+    #[test]
+    fn kill_classification_is_fail_closed() {
+        assert!(classify_kill(None).contains("not configured"));
+        assert!(classify_kill(Some("")).contains("ENGAGED"));
+        assert!(classify_kill(Some("engaged rpc incident")).contains("ENGAGED"));
+        assert!(classify_kill(Some("disengaged")).contains("ENGAGED"));
+        assert!(classify_kill(Some("disengaged owner checked")).contains("DISENGAGED"));
+        assert!(classify_kill(Some("weird")).contains("ENGAGED"));
     }
 }

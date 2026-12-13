@@ -1,6 +1,6 @@
 # ADR-015 — UI full-Rust (egui/eframe) dan pelarangan dependency pada crate inti
 
-**Status:** Proposed (butuh approv owner saat implementasi dimulai).
+**Status:** Accepted (owner setuju 2026-12-13). Scaffold `apps/ui` (egui 0.29, workspace terpisah) sudah dibangun & diverifikasi.
 **Tanggal:** 2026-12-13.
 **Keputusan:** UI akan dibangun dengan **egui/eframe** (native, murni Rust) sebagai crate
 `apps/ui` terpisah. Crate inti (`crates/*` + executor/scanner) tetap **zero-dependency/offline**.
