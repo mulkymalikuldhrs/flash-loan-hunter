@@ -66,6 +66,9 @@ pub trait ChainBridge {
     fn send_raw(&mut self, raw_hex: &str) -> Result<String, BridgeError>;
     /// `None` = belum ada receipt.
     fn receipt(&mut self, tx_hash: &str) -> Result<Option<Receipt>, BridgeError>;
+    /// Transaksi dengan nonce tersebut di blok pending/latest, atau `None`.
+    /// Dipakai deteksi reorg/replacement: hash lama vs hash nonce baru.
+    fn nonce_tx(&mut self, nonce: u128) -> Result<Option<String>, BridgeError>;
 }
 
 /// Klien JSON-lines ke proses bridge.
@@ -185,6 +188,21 @@ impl ChainBridge for ProcessBridge {
         result
             .as_str()
             .map(str::to_string)
+            .ok_or(BridgeError::BadResponse)
+    }
+
+    fn nonce_tx(&mut self, nonce: u128) -> Result<Option<String>, BridgeError> {
+        let result = self.call(
+            "nonce_tx",
+            Json::object(vec![("nonce", Json::number(nonce))]),
+        )?;
+        if matches!(result, Json::Null) {
+            return Ok(None);
+        }
+        result
+            .as_str()
+            .map(str::to_string)
+            .map(Some)
             .ok_or(BridgeError::BadResponse)
     }
 

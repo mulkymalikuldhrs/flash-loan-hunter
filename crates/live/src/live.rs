@@ -14,7 +14,7 @@ use flh_domain::Amount;
 use flh_risk_policy::{KillSwitch, PolicyConfig};
 
 use crate::bridge::{BridgeError, ChainBridge, Receipt};
-use crate::keccak::to_hex;
+use crate::keccak::{keccak256, to_hex};
 use crate::tx::{encode_call, AbiArg, Eip1559Tx, TxError};
 
 /// Satu peluang yang sudah lolos registry + simulator, siap dieksekusi.
@@ -226,6 +226,32 @@ pub fn decide(
     }
 }
 
+/// Idempotency key deterministik dari intent (tanpa nonce: ulangan intent
+/// yang sama harus di-skip/stop, bukan blind resend). Bila field berubah,
+/// key berubah.
+pub fn idempotency_key(intent: &Intent) -> String {
+    let canonical = format!(
+        "flh-intent-v1|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        intent.id,
+        intent.chain_id,
+        to_hex(&intent.receiver),
+        to_hex(&intent.selector),
+        to_hex(&intent.token),
+        intent.amount_raw,
+        intent.asset_decimals,
+        intent.native_decimals,
+        intent.est_net_profit.raw(),
+        intent.est_net_profit.decimals(),
+        intent.gas_limit,
+        intent.max_fee_per_gas,
+        intent.max_priority_fee_per_gas,
+        intent.expiry_ms,
+        intent.snapshot_ms
+    );
+    let hash = keccak256(canonical.as_bytes());
+    format!("0x{}", to_hex(&hash))
+}
+
 /// Bangun transaksi dari intent + nonce. Nilai `value` selalu 0: principal
 /// datang dari flash loan di dalam eksekusi, bukan dari saldo signer.
 pub fn build_tx(intent: &Intent, nonce: u128) -> Result<Eip1559Tx, LiveError> {
@@ -262,12 +288,25 @@ pub fn execute(
     now_ms: u64,
     dry_run: bool,
     receipt_polls: usize,
+    poll_delay_ms: u64,
 ) -> Result<Outcome, LiveError> {
     decide(intent, policy, kill, loss_today_raw, now_ms).map_err(LiveError::Rejected)?;
-
     let address = chain.address().map_err(LiveError::Bridge)?;
     let nonce = chain.nonce(&address).map_err(LiveError::Bridge)?;
     let tx = build_tx(intent, nonce)?;
+    execute_after_decide(chain, tx, dry_run, receipt_polls, poll_delay_ms)
+}
+
+/// Eksekusi setelah gate lulus. Dipakai `execute_with_ledger` agar bisa
+/// mencatat planned sebelum side effect tanpa mengulang gate.
+#[allow(clippy::too_many_arguments)]
+fn execute_after_decide(
+    chain: &mut dyn ChainBridge,
+    tx: Eip1559Tx,
+    dry_run: bool,
+    receipt_polls: usize,
+    poll_delay_ms: u64,
+) -> Result<Outcome, LiveError> {
     let signing_hash = tx.signing_hash();
     let max_cost_raw = tx
         .max_cost()
@@ -281,7 +320,7 @@ pub fn execute(
     }
 
     let signature = chain
-        .sign_hash(&signing_hash, intent.chain_id)
+        .sign_hash(&signing_hash, tx.chain_id)
         .map_err(LiveError::Bridge)?;
     let raw = tx.encode_signed(&signature);
     let local_hash = format!("0x{}", to_hex(&tx.hash_with(&signature)));
@@ -295,10 +334,13 @@ pub fn execute(
     }
 
     let mut final_receipt: Option<Receipt> = None;
-    for _ in 0..receipt_polls {
+    for poll in 0..receipt_polls {
         if let Some(receipt) = chain.receipt(&remote_hash).map_err(LiveError::Bridge)? {
             final_receipt = Some(receipt);
             break;
+        }
+        if poll + 1 < receipt_polls && poll_delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(poll_delay_ms));
         }
     }
     let receipt = final_receipt.ok_or_else(|| LiveError::NoReceipt(remote_hash.clone()))?;
@@ -312,6 +354,96 @@ pub fn execute(
         cost_raw,
         success: receipt.success,
     })
+}
+
+/// Eksekusi dengan ledger JSONL. Menulis `planned` sebelum side effect
+/// (tanda tangan/kirim), lalu menulis hasil setelahnya. Dipakai untuk
+/// state-before-send; recovery/startup reconciliation masih T1.2.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_with_ledger(
+    chain: &mut dyn ChainBridge,
+    intent: &Intent,
+    policy: &PolicyConfig,
+    kill: &KillSwitch,
+    loss_today_raw: u128,
+    now_ms: u64,
+    dry_run: bool,
+    receipt_polls: usize,
+    poll_delay_ms: u64,
+    ledger_path: &str,
+) -> Result<Outcome, LiveError> {
+    decide(intent, policy, kill, loss_today_raw, now_ms).map_err(LiveError::Rejected)?;
+    let key = idempotency_key(intent);
+    let address = chain.address().map_err(LiveError::Bridge)?;
+    let nonce = chain.nonce(&address).map_err(LiveError::Bridge)?;
+    let tx = build_tx(intent, nonce)?;
+    let planned = format!(
+        "{{\"kind\":\"planned\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"chain_id\":{},\"nonce\":{},\"now_ms\":{}}}",
+        json_escape(&intent.id),
+        json_escape(&key),
+        intent.chain_id,
+        nonce,
+        now_ms
+    );
+    append_ledger(ledger_path, &planned)
+        .map_err(|e| LiveError::Bridge(BridgeError::Remote(format!("ledger write failed: {e}"))))?;
+
+    let result = execute_after_decide(chain, tx, dry_run, receipt_polls, poll_delay_ms);
+
+    let line = match &result {
+        Ok(Outcome::Planned {
+            signing_hash,
+            max_cost_raw,
+        }) => format!(
+            "{{\"kind\":\"planned_result\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"signing_hash\":\"{}\",\"max_cost_raw\":{}}}",
+            json_escape(&intent.id),
+            json_escape(&key),
+            json_escape(signing_hash),
+            max_cost_raw
+        ),
+        Ok(Outcome::Submitted {
+            tx_hash,
+            gas_used,
+            cost_raw,
+            success,
+        }) => format!(
+            "{{\"kind\":\"submitted\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"tx_hash\":\"{}\",\"nonce\":{},\"now_ms\":{},\"gas_used\":{},\"cost_raw\":{},\"success\":{}}}",
+            json_escape(&intent.id),
+            json_escape(&key),
+            json_escape(tx_hash),
+            nonce,
+            now_ms,
+            gas_used,
+            cost_raw,
+            success
+        ),
+        Err(e) => format!(
+            "{{\"kind\":\"error\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"error\":\"{}\"}}",
+            json_escape(&intent.id),
+            json_escape(&key),
+            json_escape(&e.to_string())
+        ),
+    };
+    append_ledger(ledger_path, &line)
+        .map_err(|e| LiveError::Bridge(BridgeError::Remote(format!("ledger write failed: {e}"))))?;
+    result
+}
+
+/// Escape minimal untuk string JSON tanpa dependensi.
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Hex tanpa awalan untuk field RPC.
@@ -337,13 +469,18 @@ pub fn append_ledger(path: &str, line: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reconcile_ledger;
     use crate::tx::Signature;
+    use std::collections::BTreeMap;
 
     struct FakeChain {
         nonce: u128,
         sent: Vec<String>,
         receipt: Option<Receipt>,
         sign_calls: usize,
+        fail_send: bool,
+        wrong_hash: bool,
+        nonce_txs: BTreeMap<u128, String>,
     }
 
     impl FakeChain {
@@ -357,6 +494,9 @@ mod tests {
                     effective_gas_price: 2_000_000_000,
                 }),
                 sign_calls: 0,
+                fail_send: false,
+                wrong_hash: false,
+                nonce_txs: BTreeMap::new(),
             }
         }
     }
@@ -377,17 +517,27 @@ mod tests {
             })
         }
         fn send_raw(&mut self, raw: &str) -> Result<String, BridgeError> {
-            self.sent.push(raw.to_string());
+            if self.fail_send {
+                return Err(BridgeError::Remote("simulated send failure".to_string()));
+            }
             let tx = build_tx(&intent_fixture(), 3).expect("fixture");
             let sig = Signature {
                 r: [0x01; 32],
                 s: [0x02; 32],
                 y_parity: 0,
             };
-            Ok(format!("0x{}", to_hex(&tx.hash_with(&sig))))
+            let hash = format!("0x{}", to_hex(&tx.hash_with(&sig)));
+            if self.wrong_hash {
+                return Ok("0xdeadbeef".to_string());
+            }
+            self.sent.push(raw.to_string());
+            Ok(hash)
         }
         fn receipt(&mut self, _hash: &str) -> Result<Option<Receipt>, BridgeError> {
             Ok(self.receipt.clone())
+        }
+        fn nonce_tx(&mut self, nonce: u128) -> Result<Option<String>, BridgeError> {
+            Ok(self.nonce_txs.get(&nonce).cloned())
         }
     }
 
@@ -437,6 +587,7 @@ mod tests {
             1_500,
             false,
             3,
+            0,
         )
         .expect("harus dieksekusi");
         match out {
@@ -468,6 +619,7 @@ mod tests {
             1_500,
             true,
             3,
+            0,
         )
         .expect("dry run tetap merencanakan");
         assert!(matches!(out, Outcome::Planned { .. }));
@@ -489,6 +641,7 @@ mod tests {
             1_500,
             true,
             3,
+            0,
         )
         .unwrap_err();
         assert_eq!(err, LiveError::Rejected(vec![Reject::KillSwitchEngaged]));
@@ -567,6 +720,7 @@ mod tests {
             1_500,
             false,
             2,
+            0,
         )
         .unwrap_err();
         assert!(matches!(err, LiveError::NoReceipt(_)));
@@ -581,6 +735,148 @@ mod tests {
         assert_eq!(tx.to.len(), 20);
     }
 
+    fn temp_ledger(tag: &str) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "flh-ledger-{tag}-{}-{nanos}.jsonl",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        path.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn execute_with_ledger_write_failure_is_error_and_no_send() {
+        let dir = std::env::temp_dir().join(format!(
+            "flh-ledger-dir-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let path_s = dir.to_string_lossy().to_string();
+
+        let intent = intent_fixture();
+        let mut chain = FakeChain::new();
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path_s,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::Bridge(_)));
+        assert_eq!(chain.sign_calls, 0);
+        assert!(chain.sent.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn execute_with_ledger_send_error_is_pending() {
+        let path = temp_ledger("send-error");
+        let intent = intent_fixture();
+        let mut chain = FakeChain::new();
+        chain.fail_send = true;
+
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::Bridge(_)));
+
+        let state = reconcile_ledger(&path).expect("reconcile");
+        assert!(state.pending.contains(&idempotency_key(&intent)));
+        assert!(state.completed.is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn execute_with_ledger_no_receipt_is_pending() {
+        let path = temp_ledger("no-receipt");
+        let intent = intent_fixture();
+        let mut chain = FakeChain::new();
+        chain.receipt = None;
+
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            2,
+            0,
+            &path,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::NoReceipt(_)));
+
+        let state = reconcile_ledger(&path).expect("reconcile");
+        assert!(state.pending.contains(&idempotency_key(&intent)));
+        assert!(state.completed.is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn execute_with_ledger_hash_mismatch_is_pending() {
+        let path = temp_ledger("hash-mismatch");
+        let intent = intent_fixture();
+        let mut chain = FakeChain::new();
+        chain.wrong_hash = true;
+
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::Bridge(_)));
+
+        let state = reconcile_ledger(&path).expect("reconcile");
+        assert!(state.pending.contains(&idempotency_key(&intent)));
+        assert!(state.completed.is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn idempotency_key_is_stable_and_changes_with_fields() {
+        let intent = intent_fixture();
+        let key = idempotency_key(&intent);
+        assert!(key.starts_with("0x"));
+        assert_eq!(key, idempotency_key(&intent));
+        let mut changed = intent.clone();
+        changed.amount_raw += 1;
+        assert_ne!(key, idempotency_key(&changed));
+    }
+
     #[test]
     fn ledger_appends_lines() {
         let dir = std::env::temp_dir().join(format!("flh-ledger-{}", std::process::id()));
@@ -592,5 +888,85 @@ mod tests {
         append_ledger(&path_s, r#"{"a":2}"#).expect("append 2");
         let text = std::fs::read_to_string(&path).expect("read");
         assert_eq!(text.lines().count(), 2);
+    }
+
+    #[test]
+    fn execute_with_ledger_dry_run_logs_planned_without_side_effect() {
+        let dir = std::env::temp_dir().join(format!("flh-ledger-exec-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!(
+            "dry-{}.jsonl",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let path_s = path.to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        let mut chain = FakeChain::new();
+        let out = execute_with_ledger(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            true,
+            3,
+            0,
+            &path_s,
+        )
+        .expect("dry run");
+        assert!(matches!(out, Outcome::Planned { .. }));
+        assert_eq!(chain.sign_calls, 0);
+        assert!(chain.sent.is_empty());
+
+        let text = std::fs::read_to_string(&path).expect("read ledger");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("\"kind\":\"planned\""));
+        assert!(lines[1].contains("\"kind\":\"planned_result\""));
+        assert!(lines[1].contains("\"max_cost_raw\""));
+    }
+
+    #[test]
+    fn execute_with_ledger_submitted_logs_tx_hash() {
+        let dir = std::env::temp_dir().join(format!("flh-ledger-exec-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!(
+            "submitted-{}.jsonl",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let path_s = path.to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        let mut chain = FakeChain::new();
+        let out = execute_with_ledger(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path_s,
+        )
+        .expect("submit");
+        assert!(matches!(out, Outcome::Submitted { .. }));
+        assert_eq!(chain.sign_calls, 1);
+        assert_eq!(chain.sent.len(), 1);
+
+        let text = std::fs::read_to_string(&path).expect("read ledger");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("\"kind\":\"planned\""));
+        assert!(lines[1].contains("\"kind\":\"submitted\""));
+        assert!(lines[1].contains("\"tx_hash\""));
     }
 }
