@@ -78,6 +78,12 @@ live.rpc_endpoint_id = paper-fake-none
 live.signer_address = 0x1111111111111111111111111111111111111111
 EOF
     printf 'disengaged paper-simulation-local-only\n' > "$dir/kill.txt"
+    # Binary Rust/Node native di Windows tidak paham path MSYS (/tmp/...);
+    # konversi ke path Windows untuk argumen dan env yang dibaca proses native.
+    windir="$dir"
+    if command -v cygpath >/dev/null 2>&1; then
+      windir="$(cygpath -w "$dir")"
+    fi
     node -e '
 const now = Date.now(), exp = now + 3600000;
 const mk = (id, amt) => JSON.stringify({id, chain_id:11155111,
@@ -87,14 +93,8 @@ const mk = (id, amt) => JSON.stringify({id, chain_id:11155111,
  est_net_profit_decimals:6, gas_limit:21000, max_fee_per_gas:"10",
  max_priority_fee_per_gas:"5", expiry_ms:exp, snapshot_ms:now});
 require("fs").writeFileSync(process.argv[1], mk("paper-cand-1","1000000000")+"\n"+mk("paper-cand-2","2000000000")+"\n");
-' "$dir/intent.jsonl"
+' "$windir/intent.jsonl"
     rm -f "$dir/ledger.jsonl" "$dir/ledger.jsonl.loss" "$dir/ledger.jsonl.lock"
-    # Binary Rust/Node native di Windows tidak paham path MSYS (/tmp/...);
-    # konversi ke path Windows untuk semua env yang mereka baca.
-    windir="$dir"
-    if command -v cygpath >/dev/null 2>&1; then
-      windir="$(cygpath -w "$dir")"
-    fi
     export FLH_EXECUTOR_CONFIG="$windir/live-paper.conf"
     export FLH_EXECUTOR_ENABLE=1
     export FLH_KILL_SWITCH="$windir/kill.txt"

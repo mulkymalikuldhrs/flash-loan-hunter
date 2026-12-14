@@ -101,6 +101,43 @@ fn kill_from_path(path: &std::path::Path) -> KillSwitch {
     }
 }
 
+/// Aksi kontrol shutdown dari file kontrol (bukan signal OS).
+#[derive(Debug, PartialEq)]
+enum ShutdownControl {
+    Continue,
+    Stop,
+    Reconcile,
+}
+
+fn shutdown_control(path: Option<&std::ffi::OsStr>) -> Option<ShutdownControl> {
+    match path {
+        None => None,
+        Some(p) => match std::fs::read_to_string(p) {
+            Ok(text) => {
+                let first = text
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                Some(
+                    if matches!(
+                        first.as_str(),
+                        "disengaged" | "continue" | "0" | "false" | "ok"
+                    ) {
+                        ShutdownControl::Continue
+                    } else if matches!(first.as_str(), "shutdown" | "engaged" | "1" | "true") {
+                        ShutdownControl::Stop
+                    } else {
+                        // Fail-closed: kontrol rusak/tak diketahui → hentikan + reconcile.
+                        ShutdownControl::Reconcile
+                    },
+                )
+            }
+            Err(_) => Some(ShutdownControl::Reconcile),
+        },
+    }
+}
+
 /// Baca ulang kill switch per siklus (runtime): env tidak diset → pakai snapshot
 /// startup; file tak terbaca → engaged.
 fn fresh_kill_switch(startup: &KillSwitch) -> KillSwitch {
@@ -254,6 +291,21 @@ impl Drop for InstanceLock {
     }
 }
 
+/// Stop butuh reconcile operator: ledger pending, replacement/hash hilang, atau
+/// budget loss persisten terlampaui.
+const EXIT_RECONCILE: i32 = 4;
+
+/// Exit code sesi: 0 bersih, 2 kegagalan/fail-closed, 3 ada reject kebijakan.
+fn session_exit_code(error: bool, rejected: bool) -> i32 {
+    if error {
+        2
+    } else if rejected {
+        3
+    } else {
+        0
+    }
+}
+
 /// Jalankan loop dengan bridge yang sudah tersedia.
 pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i32 {
     let checks = guard::preflight(Some(cfg), true, kill, kill_configured, now_ms());
@@ -359,7 +411,7 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
                 "LIVE STOP: ledger pending {} (tanpa blind resend; operator reconcile)",
                 state.pending.iter().cloned().collect::<Vec<_>>().join(",")
             );
-            return 0;
+            return EXIT_RECONCILE;
         }
         Ok(flh_live::Recovery::Refuse(state)) => {
             logln!(
@@ -381,32 +433,52 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
     let mut handled: BTreeSet<String> = BTreeSet::new();
     let loss_sidecar = loss_sidecar_path(&ledger_file);
     let mut budget: Option<guard::DailyLossBudget> = match cfg.policy.daily_loss_limit {
-        Some(limit) => match restore_budget(limit, now_ms(), &loss_sidecar) {
-            Some(b) => Some(b),
-            None => {
-                logln!("LIVE STOP: loss budget persisten sudah terlampaui (fail-closed).");
-                return 0;
+        Some(limit) => {
+            match restore_budget(limit, now_ms(), &loss_sidecar) {
+                Some(b) => Some(b),
+                None => {
+                    logln!("LIVE STOP: loss budget persisten sudah terlampaui (perlu reconcile/operator).");
+                    return EXIT_RECONCILE;
+                }
             }
-        },
+        }
         None => None,
     };
     let mut unbounded_loss: u128 = 0;
     let mut cycles: u64 = 0;
     let mut metrics = flh_telemetry::MetricsSink::new();
     let mut session_error = false;
+    let mut session_rejected = false;
+
+    let shutdown_path = std::env::var_os("FLH_SHUTDOWN_SWITCH");
 
     loop {
+        if let Some(control) = shutdown_control(shutdown_path.as_deref()) {
+            match control {
+                ShutdownControl::Continue => {}
+                ShutdownControl::Stop => {
+                    logln!("LIVE STOP: shutdown requested (control file).");
+                    logln!("LIVE METRICS total={}", metrics.total());
+                    return 0;
+                }
+                ShutdownControl::Reconcile => {
+                    logln!("LIVE STOP: shutdown control tidak diketahui/tidak terbaca (perlu reconcile/operator).");
+                    logln!("LIVE METRICS total={}", metrics.total());
+                    return EXIT_RECONCILE;
+                }
+            }
+        }
         let current_kill = fresh_kill_switch(kill);
         if current_kill.engaged {
             metrics.increment(flh_telemetry::KILL_SWITCH_TRIGGERS);
             logln!("LIVE STOP: kill switch engaged (runtime re-read).");
             logln!("LIVE METRICS total={}", metrics.total());
-            return 0;
+            return session_exit_code(session_error, session_rejected);
         }
         if let Some(exp) = cfg.approval_expires_ms {
             if now_ms() >= exp {
                 logln!("LIVE STOP: owner approval expired (fail-closed).");
-                return 0;
+                return session_exit_code(session_error, session_rejected);
             }
         }
         cycles += 1;
@@ -483,7 +555,7 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
                             &loss_sidecar,
                         ) {
                             logln!("LIVE STOP: loss accounting berhenti (fail-closed): {e}");
-                            return 0;
+                            return 2;
                         }
                     }
                     let total = current_loss(&mut budget, &mut unbounded_loss, now_ms());
@@ -498,6 +570,7 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
                     );
                 }
                 Err(LiveError::Rejected(reasons)) => {
+                    session_rejected = true;
                     metrics.increment(flh_telemetry::REJECT_COUNT);
                     let codes: Vec<&str> = reasons.iter().map(|r| r.code()).collect();
                     let joined = codes.join(",");
@@ -528,7 +601,7 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
                         &loss_sidecar,
                     ) {
                         logln!("LIVE STOP: loss accounting berhenti (fail-closed): {e}");
-                        return 0;
+                        return 2;
                     }
                     let total = current_loss(&mut budget, &mut unbounded_loss, now_ms());
                     logln!(
@@ -573,7 +646,7 @@ pub fn run_live(cfg: &LiveConfig, kill: &KillSwitch, kill_configured: bool) -> i
         if max_cycles > 0 && cycles >= max_cycles {
             logln!("LIVE STOP: batas siklus tercapai ({max_cycles}).");
             logln!("LIVE METRICS total={}", metrics.total());
-            return if session_error { 2 } else { 0 };
+            return session_exit_code(session_error, session_rejected);
         }
         std::thread::sleep(Duration::from_millis(poll_ms));
     }
@@ -593,7 +666,7 @@ fn check_replacement<B: ChainBridge>(
                 "LIVE STOP: submit {} tanpa metadata nonce/waktu; operator reconcile",
                 display_id(id)
             );
-            return Err(0);
+            return Err(EXIT_RECONCILE);
         };
         if now.saturating_sub(*submitted_at) > REORG_WINDOW_MS {
             continue;
@@ -607,7 +680,7 @@ fn check_replacement<B: ChainBridge>(
                     hash,
                     current
                 );
-                return Err(0);
+                return Err(EXIT_RECONCILE);
             }
             Ok(Some(_)) => {}
             Ok(None) => {
@@ -615,7 +688,7 @@ fn check_replacement<B: ChainBridge>(
                     "LIVE STOP: submit {} hilang dari pending/latest; operator reconcile",
                     display_id(id)
                 );
-                return Err(0);
+                return Err(EXIT_RECONCILE);
             }
             Err(err) => {
                 logln!("LIVE REFUSED: query nonce gagal ({}): {err}", id);
@@ -743,25 +816,32 @@ mod tests {
         let mut b = mismatch;
         assert_eq!(
             check_replacement(&mut b, &state_with("0xAA", true), 2_000),
-            Err(0)
+            Err(EXIT_RECONCILE)
         );
         let mut b = StubBridge {
             nonce_tx_result: Ok(None),
         };
         assert_eq!(
             check_replacement(&mut b, &state_with("0xAA", true), 2_000),
-            Err(0)
+            Err(EXIT_RECONCILE)
         );
         let mut b = StubBridge {
             nonce_tx_result: Ok(Some("0xAA".to_string())),
         };
         assert_eq!(
             check_replacement(&mut b, &state_with("0xAA", false), 2_000),
-            Err(0)
+            Err(EXIT_RECONCILE)
         );
         assert_eq!(
             check_replacement(&mut b, &state_with("0xAA", true), 2_000),
             Ok(())
+        );
+        let mut b = StubBridge {
+            nonce_tx_result: Err(flh_live::BridgeError::SpawnFailed),
+        };
+        assert_eq!(
+            check_replacement(&mut b, &state_with("0xAA", true), 2_000),
+            Err(2)
         );
     }
 
@@ -815,6 +895,42 @@ mod tests {
         );
         std::fs::write(&p, format!("{} 5000 1000 6\n", crate::guard::day_index(0))).expect("write");
         assert!(restore_budget(limit, 0, &p).is_none());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn session_exit_code_reflects_reject_and_error() {
+        assert_eq!(session_exit_code(false, false), 0, "bersih");
+        assert_eq!(session_exit_code(false, true), 3, "reject kebijakan");
+        assert_eq!(session_exit_code(true, false), 2, "error/fail-closed");
+        assert_eq!(session_exit_code(true, true), 2, "error menang atas reject");
+    }
+
+    #[test]
+    fn shutdown_control_parsing_and_fail_closed() {
+        use std::ffi::OsStr;
+        assert_eq!(shutdown_control(None), None);
+        let p = loss_sidecar_tmp("shutdown");
+        std::fs::write(&p, "shutdown\n").expect("write");
+        assert_eq!(
+            shutdown_control(Some(OsStr::new(&p))),
+            Some(ShutdownControl::Stop)
+        );
+        std::fs::write(&p, "disengaged owner note\n").expect("write");
+        assert_eq!(
+            shutdown_control(Some(OsStr::new(&p))),
+            Some(ShutdownControl::Continue)
+        );
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(
+            shutdown_control(Some(OsStr::new(&p))),
+            Some(ShutdownControl::Reconcile)
+        );
+        std::fs::write(&p, "garbage\n").expect("write");
+        assert_eq!(
+            shutdown_control(Some(OsStr::new(&p))),
+            Some(ShutdownControl::Reconcile)
+        );
         let _ = std::fs::remove_file(&p);
     }
 

@@ -8,7 +8,7 @@ Format: Keep a Changelog (ringkas). Bahasa Indonesia.
 
 ### Documentation dan tooling
 
-- Rekonsiliasi angka/status: **353 passed / 22 package** (20 crate + 2 apps) sekarang (+34 test lanjutan 2026-12-14: recover missing, drawdown port QNA, config max_drawdown, dry-run default, zero-address intent, reconciliation spec, executor/live hardening, telemetry, preflight-intent parity, ledger hardening, instance lock, discovery arbitrase lintas-venue, consensus ingestion); baseline 270/22 sebelum penambahan test H-01 dan T1.1 journal. Bukan 207/21 atau 232/21. README, CHANGELOG, dan `docs/EVIDENCE.md` diperbarui; master plan dan baseline ditambahkan.
+- Rekonsiliasi angka/status: **355 passed / 22 package** (20 crate + 2 apps) sekarang (+36 test lanjutan 2026-12-14: recover missing, drawdown port QNA, config max_drawdown, dry-run default, zero-address intent, reconciliation spec, executor/live hardening, telemetry, preflight-intent parity, ledger hardening, instance lock, discovery arbitrase lintas-venue, consensus ingestion, M-12 exit code, M-10 shutdown control); baseline 270/22 sebelum penambahan test H-01 dan T1.1 journal. Bukan 207/21 atau 232/21. README, CHANGELOG, dan `docs/EVIDENCE.md` diperbarui; master plan dan baseline ditambahkan.
  - Engine agen proposal-only: `crates/ai-advisory/src/agents.rs` (`Proposal`/`ProposalAction`, tanpa sign/submit/execute; fail-closed tanpa `advisory_only`). ai-advisory 24, total 310/22.
  - H-03 executor: `execute_with_ledger` menolak replan/resend bila ledger punya planned/pending/submitted untuk intent sama (`resume_action`); +2 test (live 61, total 311). Broadcaster `IdempotencyGuard` wired di runner via `GuardedBridge` (in-proses); restart ledger.
  - H-02 executor (partial): runner menakhtar no-receipt/pending sampai batas max cost (`conservative_loss_add`, saturating tanpa wrap); `DailyLossBudget` dipasang di runner dengan sidecar `*.loss` untuk persistensi `loss_today` lintas restart + rollover UTC hari; success-but-loss butuh PnL dari reconciliation (receipt revenue) = data-blocker, tidak difake; pre-sign non-NoReceipt tetap open.
@@ -36,6 +36,14 @@ Format: Keep a Changelog (ringkas). Bahasa Indonesia.
 
 ### Fixed
 
+- M-12 first+second pass (executor exit code): `session_exit_code` — 0 bersih, 2 error/fail-closed, 3 ada reject kebijakan; `run_live` menandai `session_rejected` pada `LiveError::Rejected` dan memakai helper di stop kill/expiry/max-cycle; kegagalan `record_loss` kini exit 2 (sebelumnya 0). Second pass: `EXIT_RECONCILE=4` untuk `Recovery::StopPending`, budget persisten terlampaui, dan `check_replacement` mismatch/hilang/tanpa metadata; query nonce gagal tetap 2. +1 unit test dan test reconcile diperpanjang (executor 50, total 354). Verifikasi dinamik: 2 intent `profit_below_minimum` + max cycles 1 → exit 3 + ledger 2 baris `rejected`; ledger pending → exit 4 + tanpa sign/send; paper bersih → exit 0. Residual: graceful shutdown (M-10) belum; H-02/H-04 butuh input/data pemilik. `docs/evidence/CHANGE-RECORD-executor-m12-20261214.md`. [2026-12-14]
+- M-10 partial (shutdown control file): `FLH_SHUTDOWN_SWITCH` dibaca ulang tiap siklus;
+  `shutdown`/`engaged`/`1`/`true` → stop exit 0; `disengaged`/`continue`/`0`/`false`/`ok`
+  → lanjut; hilang/tidak terbaca/tak diketahui → stop exit 4. +1 unit test (executor 51,
+  total 355). Dinamik: shutdown → exit 0 sebelum proses; garbage → exit 4; disengaged →
+  lanjut 2 kandidat. Catatan: ini kontrol file, BUKAN penanganan sinyal OS
+  SIGTERM/SIGINT (masih tertinggal karena zero-dep + `#![forbid(unsafe_code)]`).
+  `docs/evidence/CHANGE-RECORD-executor-m10-20261214.md`. [2026-12-14]
 - H-04 slice decimals/amount: `parse_intent` dan `decide` menolak asset >30, native 0/>18, dan est >30 (`Invalid*Decimals`); asset 0 dan batas 30/18/30 diterima; +3 test (live 64, total 314). Registry/slippage/ABI tetap open. [opencode 2026-12-14]
 - H-04 slice identitas/timing/limit: `parse_intent` menolak id kosong/whitespace dan snapshot > expiry; `decide` menolak id kosong, chain 0, snapshot > expiry/now, gas 0, max fee 0, priority > max fee (`InvalidId/Chain/Timing/Limits`); +3 test (live 67, total 317). Registry/oracle/slippage/multi-route/ABI tetap open. [opencode 2026-12-14]
 - H-04 integration/e2e rejection: `execute`/`execute_with_ledger` tests untuk 7 kasus invalid (id, chain 0, timing, limits) membuktikan reject sebelum sign/send dan tanpa ledger `planned`; +2 test (live 69, total 319). Production logic tidak berubah. [opencode 2026-12-14]

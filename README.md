@@ -10,18 +10,18 @@
 
 ## Status — pernyataan jujur
 
-> **Status: prototip gated / prototype — BUKAN live, BUKAN produksi, BUKAN audited.** Build offline terverifikasi 2026-12-14: **353 test / 22 package**, clippy/fmt bersih, executor default exit 2. Jalur live/PLAN ada di `crates/live` + `tools/flh-bridge`, tetapi signing/broadcast on-chain **tidak ada**; executor tetap disabled-by-default dan fail-closed. H-01 closed (runtime re-read); H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **belum**. [VERIFIED di clone Desktop]
+> **Status: prototip gated / prototype — BUKAN live, BUKAN produksi, BUKAN audited.** Build offline terverifikasi 2026-12-14: **355 test / 22 package**, clippy/fmt bersih, executor default exit 2. Jalur live/PLAN ada di `crates/live` + `tools/flh-bridge`, tetapi signing/broadcast on-chain **tidak ada**; executor tetap disabled-by-default dan fail-closed. H-01 closed (runtime re-read); H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **belum**. [VERIFIED di clone Desktop]
 
-- Build: `cargo build --offline --locked` OK; `cargo test --offline --locked` **353 passed / 0 failed** dev dan release; clippy `-D warnings` bersih; `cargo fmt --check` bersih; **0 dependency eksternal**; **22 package (20 crate + 2 apps)**. [VERIFIED 2026-12-14]
+- Build: `cargo build --offline --locked` OK; `cargo test --offline --locked` **355 passed / 0 failed** dev dan release; clippy `-D warnings` bersih; `cargo fmt --check` bersih; **0 dependency eksternal**; **22 package (20 crate + 2 apps)**. [VERIFIED 2026-12-14]
 - Yang TIDAK diklaim: tidak ada verifikasi on-chain, tidak ada endpoint live, tidak ada uji protokol nyata, tidak ada audit, tidak ada jaminan profit. Live sign/broadcast tidak ada; default reject-all/disabled.
-- Dokumen lama 207/21 dan 232/21 adalah historis/skeleton; actual sekarang **353/22** (319 + 1 test recover missing ledger + 7 test drawdown port QNA + 1 test config max_drawdown + 1 test dry-run default + 1 test zero-address intent + 5 test reconciliation spec).
+- Dokumen lama 207/21 dan 232/21 adalah historis/skeleton; actual sekarang **355/22** (319 + 1 test recover missing ledger + 7 test drawdown port QNA + 1 test config max_drawdown + 1 test dry-run default + 1 test zero-address intent + 5 test reconciliation spec).
 
 ## Tahap sekarang (2026-12-14)
 
-- Fase: H-04 partial. Slice decimals/amount dan identitas/timing/limit sudah di `parse_intent`/`decide`; 353/22, live 79; port `DrawdownMonitor` QNA di risk-policy (belum di-wire ke gate; `policy.max_drawdown_bps` bisa diedit di config, contoh 1000 bps) + 2 fix first-run paper; full dev/release green, fmt/clippy/diff check clean.
+- Fase: H-04 partial. Slice decimals/amount dan identitas/timing/limit sudah di `parse_intent`/`decide`; 355/22, live 79; port `DrawdownMonitor` QNA di risk-policy (belum di-wire ke gate; `policy.max_drawdown_bps` bisa diedit di config, contoh 1000 bps) + 2 fix first-run paper; full dev/release green, fmt/clippy/diff check clean.
 - Open: H-04 full (registry/venue, chain binding/receiver/selector/token/route, ABI per-venue, slippage, preflight/live parity, multi-route); H-02 data/PnL aset; shipping/profit NO-GO.
 - Integration/e2e rejection coverage sudah ditambah (2 test). Next: registry slice setelah keputusan owner (registry/oracle source, slippage policy, single vs multi-route).
-- Verifikasi: `cargo test` 353/0 dev/release; live 79/0; risk-policy 30/0; executor 49/0; clippy/fmt/diff check clean. No commit/push; working tree dirty.
+- Verifikasi: `cargo test` 355/0 dev/release; live 79/0; risk-policy 30/0; executor 51/0; clippy/fmt/diff check clean. No commit/push; working tree dirty.
 - Dokumen: CHANGELOG.md, docs/EVIDENCE.md, docs/plans/FLH-100-MASTER-PLAN.md, docs/evidence/H04-INTENT-VALIDATION-SPEC.md.
 
 ## Deskripsi
@@ -88,7 +88,7 @@ flash-loan-hunter/
 │   └── live/                     # gated live/PLAN; 79 tests
 ├── apps/
 │   ├── scanner/                  # read-only; default reject-all
-│   └── executor/                 # disabled by default; 49 tests
+│   └── executor/                 # disabled by default; 51 tests
 ├── tools/
 │   └── flh-bridge/               # RPC/signer bridge; 5/5 tests (M-01 closed)
 └── docs/
@@ -103,7 +103,7 @@ flash-loan-hunter/
 
 ## Status implementasi
 
-Status per 2026-12-14: **prototype gated terverifikasi** — `cargo build/test/clippy/fmt --offline` lulus penuh (353 tests, 0 failed, 0 external dependency, 22 package). Status ini = fixture/offline/build gate; BUKAN verifikasi protokol/on-chain, audit, atau live (itu butuh ADR + bukti deployment + penutupan H-02..H-06). H-01 closed; M-01 closed.
+Status per 2026-12-14: **prototype gated terverifikasi** — `cargo build/test/clippy/fmt --offline` lulus penuh (355 tests, 0 failed, 0 external dependency, 22 package). Status ini = fixture/offline/build gate; BUKAN verifikasi protokol/on-chain, audit, atau live (itu butuh ADR + bukti deployment + penutupan H-02..H-06). H-01 closed; M-01 closed.
 
 | Komponen | Status (2026-12-14) |
 |---|---|
@@ -128,7 +128,7 @@ Status per 2026-12-14: **prototype gated terverifikasi** — `cargo build/test/c
 | crates/telemetry | verified — 8 tests |
 | crates/live | verified - 79 tests; gated live/PLAN path, no signing/broadcast |
 | apps/scanner | verified — 4 tests; default policy fail-closed (reject-all) |
-| apps/executor | verified - 49 tests; **disabled by default** (exit 2); H-01 closed; H-02..H-06 open; H-04 partial |
+| apps/executor | verified - 51 tests; **disabled by default** (exit 2); H-01 closed; H-02..H-06 open; H-04 partial |
 
 **Audit/status:** H-01 closed; H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **NO-GO**. Lihat `docs/EVIDENCE.md`, `docs/plans/FLH-100-MASTER-PLAN.md`, dan `docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md`.
 
