@@ -22,7 +22,7 @@ berdasarkan bukti run sesi ini, bukan klaim dokumen lama.
 3. **Equity sumber untuk drawdown**: enforcement nilai drawdown butuh saldo/equity aktual (bridge belum punya metode balance; whitelist tidak diperluas diam-diam).
 4. **Preflight nilai riil**: 15 dari 16 cek gagal tanpa config pemilik (limit, approval, signer pin, RPC allowlist, kill control, enable). READY hanya tercapai dengan fixture paper.
 5. **Signer/RPC/pendanaan**: proses signer terpisah + endpoint allowlist + dana gas dioperasikan pemilik; agen tidak memegang key.
-6. **Codeberg divergen**: remote ahead 2 commit sync lama (`2f09252`, `769fdf1`) vs lokal ahead 15. Pilihan pemilik: merge manual atau force-push (force butuh otorisasi eksplisit terpisah).
+6. **Codeberg divergen**: SELESAI via merge manual terverifikasi (lihat Hasil Push); tidak ada force-push.
 7. **GitHub 403**: kredensial push yang tersedia ditolak untuk repo `mulkymalikuldhrs/flash-loan-hunter` — pemilik perlu memperbaiki token/izin repo.
 8. Sisa teknis minor (offline, belum dikerjakan): wiring journal sebagai store kedua (keputusan arsitektur), golden-vector TX dari spek EIP-1559, timeout thread vs lock multi-proses penuh, pin versi node CI.
 
@@ -46,6 +46,10 @@ berdasarkan bukti run sesi ini, bukan klaim dokumen lama.
 - `github`: **403 Permission denied** untuk `mulkymalikuldhrs/flash-loan-hunter`
   dengan kredensial yang tersedia di mesin ini. Tidak dicoba paksa; tidak
   ada kredensial yang dibaca untuk memperbaikinya.
-- `codeberg`: **ditolak non-fast-forward** — remote ahead 2, lokal ahead 15.
-  Tidak di-merge dan tidak di-force-push pada sesi ini; menunggu keputusan
-  pemilik (merge manual vs force setelah review konflik).
+- `codeberg`: **OK setelah merge manual** — commit sync Codeberg
+  (`2f09252`, `769fdf1`) adalah salinan lineage GitLab yang lebih lama;
+  konflik add/add diselesaikan mempertahankan versi lokal (terbukti
+  superset: diff tree pasca-resolusi kosong vs pra-merge), lalu merge
+  commit `7bf0949` di-push ke Codeberg (dan GitLab). Tanpa force-push.
+  Kedua remote terverifikasi `ls-remote` = `7bf0949` (sebelum commit
+  dokumen ini).
