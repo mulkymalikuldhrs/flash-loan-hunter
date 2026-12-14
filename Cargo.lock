@@ -73,6 +73,7 @@ dependencies = [
  "flh-domain",
  "flh-live",
  "flh-risk-policy",
+ "flh-telemetry",
 ]
 
 [[package]]
@@ -86,6 +87,7 @@ dependencies = [
 name = "flh-live"
 version = "0.1.0"
 dependencies = [
+ "flh-broadcaster",
  "flh-domain",
  "flh-risk-policy",
 ]

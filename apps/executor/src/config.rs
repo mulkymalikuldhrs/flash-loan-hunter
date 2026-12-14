@@ -34,6 +34,8 @@ pub struct LiveConfig {
     pub signer_endpoint_configured: bool,
     /// `true` bila `live.rpc_endpoint_id` diisi (ID endpoint allowlist, bukan URL bebas).
     pub rpc_endpoint_id_configured: bool,
+    /// Alamat signer expected (publik, 0x + 40 hex) bila diisi; bridge menolak bila beda.
+    pub signer_address: Option<String>,
 }
 
 /// Satu kesalahan konfigurasi: nama key + alasan statis (tanpa nilai).
@@ -65,8 +67,20 @@ impl std::error::Error for ConfigError {}
 /// Parse `raw:decimals` menjadi [`Amount`]. Tidak menerima float, tanda, atau spasi dalam.
 fn parse_amount(value: &str) -> Option<Amount> {
     let (raw_s, dec_s) = value.split_once(':')?;
-    let raw: u128 = raw_s.trim().parse().ok()?;
-    let decimals: u8 = dec_s.trim().parse().ok()?;
+    let raw_s = raw_s.trim();
+    let dec_s = dec_s.trim();
+    if raw_s.is_empty()
+        || dec_s.is_empty()
+        || !raw_s.chars().all(|c| c.is_ascii_digit())
+        || !dec_s.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let raw: u128 = raw_s.parse().ok()?;
+    let decimals: u8 = dec_s.parse().ok()?;
+    if decimals > 30 {
+        return None;
+    }
     Some(Amount::new(raw, decimals))
 }
 
@@ -79,6 +93,16 @@ fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+/// Normalisasi alamat Ethereum: 0x + 40 hex -> lowercase tanpa 0x. `None` bila invalid.
+fn normalize_address(value: &str) -> Option<String> {
+    let t = value.trim();
+    let h = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X"))?;
+    if h.len() != 40 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(h.to_ascii_lowercase())
+}
+
 /// Parse teks konfigurasi. Mengembalikan SELURUH error (bukan hanya yang pertama).
 pub fn parse(text: &str) -> Result<LiveConfig, Vec<ConfigError>> {
     let mut errors: Vec<ConfigError> = Vec::new();
@@ -89,6 +113,7 @@ pub fn parse(text: &str) -> Result<LiveConfig, Vec<ConfigError>> {
     let mut approval_expires_ms: Option<u64> = None;
     let mut signer_endpoint_configured = false;
     let mut rpc_endpoint_id_configured = false;
+    let mut signer_address: Option<String> = None;
 
     for line in text.lines() {
         let line = line.trim();
@@ -142,15 +167,25 @@ pub fn parse(text: &str) -> Result<LiveConfig, Vec<ConfigError>> {
                 )),
             },
             "policy.max_slippage_bps" => match value.parse::<u32>() {
-                Ok(v) => policy.max_slippage_bps = Some(v),
-                Err(_) => errors.push(ConfigError::new(
+                Ok(v) if v <= 10_000 => policy.max_slippage_bps = Some(v),
+                _ => errors.push(ConfigError::new(
                     key,
-                    "nilai tidak valid (harus bilangan bulat basis poin)",
+                    "nilai tidak valid (harus 0..=10000 bps)",
+                )),
+            },
+            "policy.max_drawdown_bps" => match value.parse::<u32>() {
+                Ok(v) if (1..=10_000).contains(&v) => policy.max_drawdown_bps = Some(v),
+                _ => errors.push(ConfigError::new(
+                    key,
+                    "nilai tidak valid (harus 1..=10000 bps)",
                 )),
             },
             "policy.freshness_limit_ms" => match value.parse::<u64>() {
-                Ok(v) => policy.freshness_limit_ms = Some(v),
-                Err(_) => errors.push(ConfigError::new(key, "nilai tidak valid (harus milidetik)")),
+                Ok(v) if v >= 1 => policy.freshness_limit_ms = Some(v),
+                _ => errors.push(ConfigError::new(
+                    key,
+                    "nilai tidak valid (harus >= 1 milidetik)",
+                )),
             },
             "live.approval_id" => {
                 if value.is_empty() {
@@ -180,7 +215,19 @@ pub fn parse(text: &str) -> Result<LiveConfig, Vec<ConfigError>> {
                     rpc_endpoint_id_configured = true;
                 }
             }
-            other => errors.push(ConfigError::new(other, "key tidak dikenal (fail-closed)")),
+            "live.signer_address" => match normalize_address(value) {
+                Some(a) => signer_address = Some(a),
+                None => errors.push(ConfigError::new(
+                    key,
+                    "alamat signer tidak valid (0x + 40 hex)",
+                )),
+            },
+            // Nama key tak dikenal TIDAK di-echo: baris operator yang salah
+            // format bisa menaruh nilai sensitif di posisi key.
+            _other => errors.push(ConfigError::new(
+                "<unknown>",
+                "key tidak dikenal (fail-closed)",
+            )),
         }
     }
 
@@ -191,6 +238,7 @@ pub fn parse(text: &str) -> Result<LiveConfig, Vec<ConfigError>> {
             approval_expires_ms,
             signer_endpoint_configured,
             rpc_endpoint_id_configured,
+            signer_address,
         })
     } else {
         Err(errors)
@@ -208,6 +256,7 @@ policy.min_net_profit = 1000000:6
 policy.max_gas_or_compute = 2000000:6
 policy.daily_loss_limit = 100000000:6
 policy.max_slippage_bps = 50
+policy.max_drawdown_bps = 1000
 policy.freshness_limit_ms = 2000
 live.approval_id = ADR-FIXTURE-001
 live.approval_expires_ms = 4102444800000
@@ -229,11 +278,52 @@ live.rpc_endpoint_id = fixture-allowlist-id
             Some(Amount::new(100_000_000, 6))
         );
         assert_eq!(cfg.policy.max_slippage_bps, Some(50));
+        assert_eq!(cfg.policy.max_drawdown_bps, Some(1_000));
         assert_eq!(cfg.policy.freshness_limit_ms, Some(2_000));
         assert_eq!(cfg.approval_id.as_deref(), Some("ADR-FIXTURE-001"));
         assert_eq!(cfg.approval_expires_ms, Some(4_102_444_800_000));
         assert!(cfg.signer_endpoint_configured);
         assert!(cfg.rpc_endpoint_id_configured);
+    }
+
+    #[test]
+    fn signer_address_is_parsed_validated_and_normalized() {
+        let cfg = parse("live.signer_address = 0x1111111111111111111111111111111111111111")
+            .expect("alamat signer valid");
+        assert_eq!(
+            cfg.signer_address.as_deref(),
+            Some("1111111111111111111111111111111111111111")
+        );
+        let cfg2 = parse("live.signer_address = 0XABCDEF0123456789ABCDEF0123456789ABCDEF01")
+            .expect("0X dan uppercase valid");
+        assert_eq!(
+            cfg2.signer_address.as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef01")
+        );
+        let errs = parse("live.signer_address = 0x123").expect_err("alamat pendek ditolak");
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].detail.contains("tidak valid"));
+        let errs2 = parse("live.signer_address =").expect_err("alamat kosong ditolak");
+        assert_eq!(errs2.len(), 1);
+    }
+
+    #[test]
+    fn drawdown_bps_out_of_range_is_rejected() {
+        for bad in ["0", "10001", "abc"] {
+            let text = format!("policy.max_drawdown_bps = {bad}");
+            let err = parse(&text).expect_err("di luar rentang harus ditolak");
+            assert!(
+                err.iter().any(|e| e.key == "policy.max_drawdown_bps"),
+                "key harus disebut untuk {bad}: {err:?}"
+            );
+        }
+        assert_eq!(
+            parse("policy.max_drawdown_bps = 500")
+                .expect("dalam rentang")
+                .policy
+                .max_drawdown_bps,
+            Some(500)
+        );
     }
 
     #[test]
@@ -252,7 +342,7 @@ live.rpc_endpoint_id = fixture-allowlist-id
     fn unknown_key_is_rejected() {
         let errs = parse("policy.magic_limit = 1:6").expect_err("key asing harus ditolak");
         assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].key, "policy.magic_limit");
+        assert_eq!(errs[0].key, "<unknown>");
     }
 
     #[test]
@@ -274,6 +364,15 @@ live.rpc_endpoint_id = fixture-allowlist-id
                 !rendered.contains("1.5") && !rendered.contains("maybe"),
                 "pesan error tidak boleh memuat nilai operator: {rendered}"
             );
+        }
+        // Struktural: tanda +, decimals > 30, slippage > 10000, freshness 0.
+        for bad in [
+            "policy.min_net_profit = +100:6",
+            "policy.min_net_profit = 100:31",
+            "policy.max_slippage_bps = 10001",
+            "policy.freshness_limit_ms = 0",
+        ] {
+            assert!(parse(bad).is_err(), "{bad} harus ditolak");
         }
     }
 

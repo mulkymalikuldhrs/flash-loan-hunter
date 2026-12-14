@@ -12,3 +12,4 @@ publish = false
 flh-domain = { workspace = true }
 flh-risk-policy = { workspace = true }
 flh-live = { workspace = true }
+flh-telemetry = { workspace = true }

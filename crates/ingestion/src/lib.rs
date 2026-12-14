@@ -30,6 +30,8 @@ pub enum IngestionError {
         current: u64,
         attempted: u64,
     },
+    /// Sumber-sumber multi-provider tidak sepakat pada block/capture yang sama.
+    SourceDisagreement(String),
 }
 
 impl fmt::Display for IngestionError {
@@ -46,6 +48,10 @@ impl fmt::Display for IngestionError {
             } => write!(
                 f,
                 "checkpoint rewind on chain {chain}: current={current} attempted={attempted} (cursor wajib monotonik)"
+            ),
+            IngestionError::SourceDisagreement(c) => write!(
+                f,
+                "multi-source disagreement on chain {c} (fail-closed; sumber tidak sepakat)"
             ),
         }
     }
@@ -156,6 +162,65 @@ impl MarketDataProvider for FixtureProvider {
             Some(s) => Ok(s.clone()),
             None => Err(IngestionError::NoSnapshotForChain(chain.encode())),
         }
+    }
+}
+
+/// Provider konsensus multi-sumber (OFFLINE, fixture): snapshot hanya
+/// dikembalikan bila SEMUA provider yang punya data chain ini sepakat pada
+/// (block_or_slot, captured_at_ms, paused, liquidity-set) yang sama.
+/// Ketidaksepakatan = error fail-closed; memilih salah satu diam-diam dilarang.
+/// Provider tanpa data chain tidak ikut voting; nol provider punya data =
+/// `NoSnapshotForChain`. Nilai ini fixture lokal, bukan backend live
+/// (backend live tetap gated ADR-008, `docs/evidence/SPEC-CONTRACT.md`).
+#[derive(Debug, Clone)]
+pub struct ConsensusFixtureProvider {
+    pub providers: Vec<FixtureProvider>,
+}
+
+impl ConsensusFixtureProvider {
+    pub fn new(providers: Vec<FixtureProvider>) -> Self {
+        Self { providers }
+    }
+}
+
+fn liquidity_signature(snap: &Snapshot) -> Vec<(String, u128, u8)> {
+    let mut rows: Vec<(String, u128, u8)> = snap
+        .liquidity
+        .iter()
+        .map(|(a, amt)| {
+            (
+                format!("{}|{}", a.chain.encode(), a.address_or_mint),
+                amt.raw(),
+                amt.decimals(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+impl MarketDataProvider for ConsensusFixtureProvider {
+    fn latest_snapshot(&self, chain: &ChainRef) -> Result<Snapshot, IngestionError> {
+        let mut agreed: Option<Snapshot> = None;
+        for provider in &self.providers {
+            let snap = match provider.latest_snapshot(chain) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            match &agreed {
+                None => agreed = Some(snap),
+                Some(first) => {
+                    let same = first.reference.block_or_slot == snap.reference.block_or_slot
+                        && first.captured_at_ms == snap.captured_at_ms
+                        && first.paused == snap.paused
+                        && liquidity_signature(first) == liquidity_signature(&snap);
+                    if !same {
+                        return Err(IngestionError::SourceDisagreement(chain.encode()));
+                    }
+                }
+            }
+        }
+        agreed.ok_or_else(|| IngestionError::NoSnapshotForChain(chain.encode()))
     }
 }
 
@@ -314,6 +379,35 @@ mod tests {
             .latest_snapshot(&evm(99))
             .unwrap_or_else(|e| panic!("expected snapshot, got: {e}"));
         assert_eq!(other.reference.block_or_slot, 300);
+    }
+
+    #[test]
+    fn consensus_agree_ok_disagree_fails_closed() {
+        let s1 = snapshot(100, 1_000, 500, false, evm(1));
+        let mut s2 = s1.clone();
+        s2.reference.provider = "fixture-test-evm-2".to_string();
+        let agree = ConsensusFixtureProvider::new(vec![
+            FixtureProvider::new(vec![s1.clone()]),
+            FixtureProvider::new(vec![s2, snapshot(999, 9_999, 500, false, evm(99))]),
+        ]);
+        let got = agree
+            .latest_snapshot(&evm(1))
+            .unwrap_or_else(|e| panic!("konsensus setuju harus Ok: {e}"));
+        assert_eq!(got.reference.block_or_slot, 100);
+
+        let disagree = ConsensusFixtureProvider::new(vec![
+            FixtureProvider::new(vec![s1.clone()]),
+            FixtureProvider::new(vec![snapshot(101, 1_000, 500, false, evm(1))]),
+        ]);
+        match disagree.latest_snapshot(&evm(1)) {
+            Err(IngestionError::SourceDisagreement(_)) => {}
+            other => panic!("ketidaksepakatan harus SourceDisagreement: {other:?}"),
+        }
+        let empty = ConsensusFixtureProvider::new(vec![]);
+        assert!(matches!(
+            empty.latest_snapshot(&evm(1)),
+            Err(IngestionError::NoSnapshotForChain(_))
+        ));
     }
 
     #[test]

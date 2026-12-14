@@ -269,6 +269,7 @@ mod tests {
             max_slippage_bps: Some(50),
             max_gas_or_compute: Some(Amount::new(2_000, 6)),
             daily_loss_limit: Some(Amount::new(100_000, 6)),
+            max_drawdown_bps: Some(1_000),
             freshness_limit_ms: Some(2_000),
         }
     }

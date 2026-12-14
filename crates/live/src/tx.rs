@@ -78,6 +78,17 @@ impl Signature {
         if r_bytes.len() != 32 || s_bytes.len() != 32 || y_parity > 1 {
             return None;
         }
+        // r/s nol atau >= urutan kurva secp256k1 n tidak valid (fail-closed).
+        const SECP256K1_N: &str =
+            "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141";
+        let n = from_hex(SECP256K1_N)?;
+        if r_bytes.iter().all(|b| *b == 0)
+            || s_bytes.iter().all(|b| *b == 0)
+            || r_bytes.as_slice() >= n.as_slice()
+            || s_bytes.as_slice() >= n.as_slice()
+        {
+            return None;
+        }
         let mut r_out = [0u8; 32];
         let mut s_out = [0u8; 32];
         r_out.copy_from_slice(&r_bytes);
@@ -144,6 +155,17 @@ impl Eip1559Tx {
 
     /// Validasi bentuk sebelum ditandatangani (fail-closed).
     pub fn validate(&self) -> Result<(), TxError> {
+        if self.chain_id == 0 {
+            return Err(TxError::ZeroChainId);
+        }
+        if self.nonce > u64::MAX as u128
+            || self.max_priority_fee_per_gas > u64::MAX as u128
+            || self.max_fee_per_gas > u64::MAX as u128
+            || self.gas_limit > u64::MAX as u128
+            || self.value > u64::MAX as u128
+        {
+            return Err(TxError::ScalarOverflow);
+        }
         if self.to.len() != 20 {
             return Err(TxError::BadRecipient);
         }
@@ -171,6 +193,8 @@ impl Eip1559Tx {
 /// Kesalahan bentuk transaksi.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxError {
+    ZeroChainId,
+    ScalarOverflow,
     BadRecipient,
     ZeroGas,
     ZeroFee,
@@ -181,6 +205,8 @@ pub enum TxError {
 impl std::fmt::Display for TxError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            TxError::ZeroChainId => write!(f, "chain id nol"),
+            TxError::ScalarOverflow => write!(f, "skalar melebihi u64"),
             TxError::BadRecipient => write!(f, "recipient harus 20 byte"),
             TxError::ZeroGas => write!(f, "gas limit nol"),
             TxError::ZeroFee => write!(f, "max fee per gas nol"),
@@ -338,6 +364,26 @@ mod tests {
         let mut bad = sample_tx();
         bad.data.clear();
         assert_eq!(bad.validate(), Err(TxError::EmptyData));
+
+        let mut bad = sample_tx();
+        bad.chain_id = 0;
+        assert_eq!(bad.validate(), Err(TxError::ZeroChainId));
+
+        let mut bad = sample_tx();
+        bad.nonce = u64::MAX as u128 + 1;
+        assert_eq!(bad.validate(), Err(TxError::ScalarOverflow));
+    }
+
+    #[test]
+    fn signature_rejects_zero_and_curve_order() {
+        let one = format!("0x{}", "11".repeat(32));
+        let zero = format!("0x{}", "00".repeat(32));
+        let n = "0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141";
+        assert!(Signature::from_hex_parts(&one, &one, 0).is_some());
+        assert!(Signature::from_hex_parts(&zero, &one, 0).is_none());
+        assert!(Signature::from_hex_parts(&one, &zero, 1).is_none());
+        assert!(Signature::from_hex_parts(n, &one, 0).is_none());
+        assert!(Signature::from_hex_parts(&one, n, 0).is_none());
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //!
 //! Perbedaan dengan executor: scanner TIDAK PERNAH menandatangani atau mengirim apa pun.
 
+#![forbid(unsafe_code)]
+
 fn main() {
     // Banner wajib — dicetak eksplisit oleh main sebelum laporan (§6.4).
     println!("{}", flh_scanner::REPORT_BANNER);

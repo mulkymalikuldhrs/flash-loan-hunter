@@ -52,6 +52,8 @@ pub struct RealizedPnl {
 pub enum ReconError {
     /// Status receipt belum final → tidak ada PnL (AC-ECON-02).
     StatusNotFinal,
+    /// Receipt tanpa delta DAN tanpa fee → data hilang, bukan nol (fail-closed).
+    MissingData,
     /// Receipt multi-aset campur — `net: i128` tunggal tidak terdefinisi → fail-closed.
     MixedAssets,
     /// Status Reverted/Expired tetap mengklaim profit positif → ditolak (AC-ECON-02).
@@ -67,6 +69,12 @@ impl fmt::Display for ReconError {
                 write!(
                     f,
                     "rekonsiliasi ditolak: status receipt belum final (Unknown) — AC-ECON-02"
+                )
+            }
+            ReconError::MissingData => {
+                write!(
+                    f,
+                    "receipt tidak lengkap: tanpa delta/fee — data tidak dapat dinilai"
                 )
             }
             ReconError::MixedAssets => {
@@ -87,13 +95,7 @@ impl std::error::Error for ReconError {}
 /// Bandingkan identitas numeraire: chain + address_or_mint + decimals.
 /// `symbol` sengaja diabaikan (label, bukan identitas aset).
 fn chain_ref_eq(a: &ChainRef, b: &ChainRef) -> bool {
-    match (a, b) {
-        (ChainRef::Evm(x), ChainRef::Evm(y)) => x.0 == y.0,
-        (ChainRef::Solana(x), ChainRef::Solana(y)) => {
-            std::mem::discriminant(x) == std::mem::discriminant(y)
-        }
-        _ => false,
-    }
+    a == b
 }
 
 fn asset_numeraire_eq(a: &AssetId, b: &AssetId) -> bool {
@@ -108,6 +110,25 @@ pub fn reconcile(r: &ReceiptModel) -> Result<RealizedPnl, ReconError> {
     // 1) Status gate (AC-ECON-02): Unknown TIDAK boleh menghasilkan PnL apa pun.
     if r.final_status == FinalStatus::Unknown {
         return Err(ReconError::StatusNotFinal);
+    }
+
+    // 1b) Gate kelengkapan data: tanpa delta DAN tanpa fee = data hilang, bukan nol.
+    //     Fail-closed — net=0 untuk receipt kosong ambigu (bisa berarti benar-benar nol,
+    //     atau data belum tersedia). Owner belum memutuskan; tolak dengan aman.
+    if r.realized_deltas.is_empty() && r.fees_paid.is_empty() {
+        return Err(ReconError::MissingData);
+    }
+    if r.submission_id.trim().is_empty() {
+        return Err(ReconError::MissingData);
+    }
+    if r.realized_deltas
+        .iter()
+        .any(|(a, _)| a.address_or_mint.trim().is_empty())
+        || r.fees_paid
+            .iter()
+            .any(|(a, _)| a.address_or_mint.trim().is_empty())
+    {
+        return Err(ReconError::MissingData);
     }
 
     // 2) Gate satu-numeraire: net adalah satu angka i128 → semua entri wajib aset sama.
@@ -138,10 +159,7 @@ pub fn reconcile(r: &ReceiptModel) -> Result<RealizedPnl, ReconError> {
             "numeraire={} decimals={} (raw units; receipt {})",
             a.address_or_mint, a.decimals, r.submission_id
         ),
-        None => format!(
-            "receipt kosong: tanpa delta/fee tercatat; net=0 (receipt {})",
-            r.submission_id
-        ),
+        None => return Err(ReconError::MissingData),
     };
 
     // 3) Aritmetika checked (§16.2): overflow → Err, bukan saturate.
@@ -224,10 +242,19 @@ mod tests {
     }
 
     #[test]
-    fn included_with_zero_activity_is_zero_not_positive() {
+    fn empty_deltas_and_fees_is_missing_data_not_zero() {
+        // Receipt tanpa delta DAN tanpa fee = data hilang, bukan nol (fail-closed).
         let r = receipt(FinalStatus::Included, vec![], vec![]);
-        let pnl = reconcile(&r).expect("receipt kosong included → net 0");
-        assert_eq!(pnl.net, 0);
+        assert_eq!(reconcile(&r), Err(ReconError::MissingData));
+    }
+
+    #[test]
+    fn fees_only_single_asset_stays_ok_negative() {
+        // Biaya gas-only: deltas kosong, fee ada, satu aset → net negatif tetap sah.
+        let a = fixture_asset();
+        let r = receipt(FinalStatus::Included, vec![], vec![(a, 300)]);
+        let pnl = reconcile(&r).expect("fees-only harus Ok");
+        assert_eq!(pnl.net, -300);
     }
 
     #[test]
@@ -306,6 +333,86 @@ mod tests {
             vec![(b, 300)], // fee pada aset berbeda → net i128 tidak terdefinisi
         );
         assert_eq!(reconcile(&r), Err(ReconError::MixedAssets));
+    }
+
+    #[test]
+    fn break_even_and_included_loss() {
+        let a = fixture_asset();
+        let r = receipt(
+            FinalStatus::Included,
+            vec![(a.clone(), 500)],
+            vec![(a.clone(), 500)],
+        );
+        assert_eq!(reconcile(&r).expect("break-even Ok").net, 0);
+        let r2 = receipt(
+            FinalStatus::Included,
+            vec![(a.clone(), 100)],
+            vec![(a, 300)],
+        );
+        assert_eq!(reconcile(&r2).expect("included loss Ok").net, -200);
+    }
+
+    #[test]
+    fn same_asset_multi_entry_aggregates() {
+        let a = fixture_asset();
+        let r = receipt(
+            FinalStatus::Included,
+            vec![(a.clone(), 100), (a.clone(), 250)],
+            vec![(a.clone(), 50), (a, 50)],
+        );
+        assert_eq!(reconcile(&r).expect("agregasi Ok").net, 250);
+    }
+
+    #[test]
+    fn decimals_or_chain_mismatch_is_mixed_assets() {
+        let a = fixture_asset();
+        let diff_dec = AssetId {
+            decimals: 18,
+            ..a.clone()
+        };
+        let r = receipt(
+            FinalStatus::Included,
+            vec![(a.clone(), 100)],
+            vec![(diff_dec, 10)],
+        );
+        assert_eq!(reconcile(&r), Err(ReconError::MixedAssets));
+        let diff_chain = AssetId {
+            chain: ChainRef::Evm(flh_domain::ChainId(999)),
+            ..a.clone()
+        };
+        let r2 = receipt(
+            FinalStatus::Included,
+            vec![(a, 100)],
+            vec![(diff_chain, 10)],
+        );
+        assert_eq!(reconcile(&r2), Err(ReconError::MixedAssets));
+    }
+
+    #[test]
+    fn symbol_difference_same_identity_is_accepted() {
+        // Identitas numeraire = chain+address+decimals; symbol hanya label.
+        let a = fixture_asset();
+        let renamed = AssetId {
+            symbol: "RENAMED-F".to_string(),
+            ..a.clone()
+        };
+        let r = receipt(
+            FinalStatus::Included,
+            vec![(renamed, 1_000)],
+            vec![(a, 100)],
+        );
+        assert_eq!(reconcile(&r).expect("symbol beda tetap satu aset").net, 900);
+    }
+
+    #[test]
+    fn fees_above_i128_max_is_arithmetic_error() {
+        let a = fixture_asset();
+        let r = receipt(
+            FinalStatus::Included,
+            vec![(a.clone(), 1)],
+            vec![(a, u128::MAX)],
+        );
+        assert!(matches!(reconcile(&r), Err(ReconError::Arithmetic(_))));
     }
 
     #[test]

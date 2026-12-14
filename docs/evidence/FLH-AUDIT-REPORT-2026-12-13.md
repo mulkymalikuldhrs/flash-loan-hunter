@@ -12,7 +12,7 @@ Lingkup   : audit statik + dinamik di clone bersih. Tidak ada key, dana live,
             atau jaringan mainnet yang digunakan. Bridge diuji dengan fake
             RPC/signer lokal.
 
-**Catatan pasca-audit (2026-12-13):** M-01 (`SIGNER_CMD` split whitespace / path ber-spasi) ditutup setelah parser argumen bertanda kutip dan test path ber-spasi + fail-closed kutip tidak konsisten; bridge 5/5 (`CR-FLH-20261213-02`). H-01 (kill switch start-only) ditutup dengan runtime re-read, fail-closed reload, 2 unit test, dan dynamic plan→stop (`CR-FLH-20261213-03`); total 292/22 (baseline 270/22). Temuan lain H-02..H-06/M-02..M-12 tetap terbuka/sebagian; laporan ini adalah snapshot audit awal.
+**Catatan pasca-audit (2026-12-13):** M-01 (`SIGNER_CMD` split whitespace / path ber-spasi) ditutup setelah parser argumen bertanda kutip dan test path ber-spasi + fail-closed kutip tidak konsisten; bridge 5/5 (`CR-FLH-20261213-02`). H-01 (kill switch start-only) ditutup dengan runtime re-read, fail-closed reload, 2 unit test, dan dynamic plan→stop (`CR-FLH-20261213-03`); total 311/22 (baseline 270/22). Temuan lain H-02..H-06/M-02..M-12 tetap terbuka/sebagian; laporan ini adalah snapshot audit awal.
 
 CATATAN: GitHub hanya berisi README.md (1 commit, ~11,7 KB). Kode dan bukti audit ada di GitLab. README di keduanya berbeda dari isi tree.
 

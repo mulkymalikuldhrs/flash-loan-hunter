@@ -16,7 +16,13 @@
 import readline from "node:readline";
 import { spawn } from "node:child_process";
 
-const RPC_URL = process.env.FLH_RPC_URL || "";
+// Multi-RPC: FLH_RPC_URLS (koma) didahulukan; kosong → FLH_RPC_URL tunggal.
+// Failover hanya untuk kegagalan transport (fetch throw/timeout/HTTP non-OK/
+// JSON rusak); error level-RPC dikembalikan apa adanya tanpa failover.
+const RPC_URLS = (process.env.FLH_RPC_URLS || process.env.FLH_RPC_URL || "")
+  .split(",")
+  .map((u) => u.trim())
+  .filter(Boolean);
 const ALLOW_INSECURE = process.env.FLH_ALLOW_INSECURE_RPC === "1";
 const SIGNER_CMD = process.env.FLH_SIGNER_CMD || "";
 const SIGNER_ADDRESS = process.env.FLH_SIGNER_ADDRESS || "";
@@ -26,6 +32,7 @@ const RPC_METHODS = new Set([
   "eth_chainId",
   "eth_blockNumber",
   "eth_getTransactionCount",
+  "eth_getBlockByNumber",
   "eth_call",
   "eth_estimateGas",
   "eth_gasPrice",
@@ -34,47 +41,78 @@ const RPC_METHODS = new Set([
   "eth_sendRawTransaction",
 ]);
 
+// Host allowlist opsional (koma, case-insensitive). Bila diset, hostname RPC
+// wajib ada di daftar; bila tidak diset hanya https (atau insecure lokal) yang berlaku.
+const RPC_ALLOWLIST_HOSTS = (process.env.FLH_RPC_ALLOWLIST_HOSTS || "")
+  .split(",")
+  .map((h) => h.trim().toLowerCase())
+  .filter(Boolean);
+
 function fail(message) {
   // Pesan statis saja: jangan pernah echo URL/body.
   return { error: { message } };
 }
 
-function checkRpcUrl() {
-  if (!RPC_URL) return "FLH_RPC_URL belum diset";
-  let url;
-  try {
-    url = new URL(RPC_URL);
-  } catch {
-    return "FLH_RPC_URL tidak valid";
+function checkRpcUrls() {
+  if (RPC_URLS.length === 0) return "FLH_RPC_URLS/FLH_RPC_URL belum diset";
+  if (RPC_ALLOWLIST_HOSTS.length === 0) {
+    return "FLH_RPC_ALLOWLIST_HOSTS belum diset; RPC ditolak (fail-closed)";
   }
-  if (url.protocol !== "https:" && !(ALLOW_INSECURE && url.protocol === "http:")) {
-    return "RPC harus https (atau FLH_ALLOW_INSECURE_RPC=1 untuk uji lokal)";
+  for (const raw of RPC_URLS) {
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      return "FLH_RPC_URLS tidak valid";
+    }
+    if (url.protocol !== "https:" && !(ALLOW_INSECURE && url.protocol === "http:")) {
+      return "RPC harus https (atau FLH_ALLOW_INSECURE_RPC=1 untuk uji lokal)";
+    }
+    if (url.username || url.password) {
+      return "RPC tidak boleh mengandung kredensial URL";
+    }
+    if (!RPC_ALLOWLIST_HOSTS.includes(url.hostname.toLowerCase())) {
+      return "host RPC tidak di allowlist";
+    }
   }
   return null;
 }
 
 async function rpc(method, params) {
   if (!RPC_METHODS.has(method)) return fail(`metode tidak di-whitelist: ${method}`);
-  const problem = checkRpcUrl();
+  const problem = checkRpcUrls();
   if (problem) return fail(problem);
-  let response;
-  try {
-    response = await fetch(RPC_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (err) {
-    return fail(`RPC tidak terjangkau (${err?.name || "error"})`);
+  let lastTransport = "error";
+  for (const url of RPC_URLS) {
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (err) {
+      lastTransport = err?.name || "error";
+      continue;
+    }
+    if (!response.ok) {
+      lastTransport = `HTTP ${response.status}`;
+      continue;
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      lastTransport = "non-JSON";
+      continue;
+    }
+    return finishRpcPayload(payload);
   }
-  if (!response.ok) return fail(`RPC HTTP ${response.status}`);
-  let payload;
-  try {
-    payload = await response.json();
-  } catch {
-    return fail("RPC mengembalikan non-JSON");
-  }
+  return fail(`RPC tidak terjangkau (${lastTransport})`);
+}
+
+function finishRpcPayload(payload) {
   if (payload?.error) return fail(`RPC error ${payload.error.code ?? ""}`.trim());
   return { result: payload?.result ?? null };
 }
@@ -123,8 +161,10 @@ function signWithExternal(hash, chainId) {
       resolve(fail("signer timeout"));
     }, TIMEOUT_MS);
     child.stdout.on("data", (chunk) => {
-      out += chunk.toString("utf8").slice(0, 4096);
+      if (out.length < 8192) out += chunk.toString("utf8").slice(0, 8192 - out.length);
     });
+    // Buang stderr signer (drain agar pipe tidak penuh/stall; tidak pernah di-log).
+    child.stderr.on("data", () => {});
     child.on("error", () => {
       clearTimeout(timer);
       resolve(fail("signer error"));
@@ -152,7 +192,7 @@ async function handle(request) {
   const { method, params = {} } = request || {};
   switch (method) {
     case "ping":
-      return { result: { ok: true, rpc: Boolean(RPC_URL), signer: Boolean(SIGNER_CMD) } };
+      return { result: { ok: true, rpc: RPC_URLS.length > 0, signer: Boolean(SIGNER_CMD) } };
     case "address": {
       if (!SIGNER_ADDRESS) return fail("FLH_SIGNER_ADDRESS belum diset");
       return { result: SIGNER_ADDRESS };

@@ -68,7 +68,8 @@ impl RouteSearch {
     ///    DAN tersedia likuiditasnya pada snapshot (FR-02) DAN chain-nya cocok dengan
     ///    snapshot (konsistensi data §3.5). Kesetaraan token strict (chain + mint + symbol +
     ///    decimals) — konsisten dengan `Registry::is_token_allowed`.
-    /// 4. Route yang dihasilkan: siklus 2-leg pada venue yang sama
+    /// 4. Route yang dihasilkan: siklus 2-leg pada venue yang sama maupun
+    ///    lintas-venue arbitrase (leg1 venue A, leg balik venue B allowed lain)
     ///    `principal → partner → principal` (max_legs < 2 → `vec![]`).
     /// 5. Output diurutkan deterministik by `candidate.id`, LALU dipotong ke
     ///    `max_candidates` (subset deterministik).
@@ -101,10 +102,20 @@ impl RouteSearch {
                     if a == b {
                         continue;
                     }
-                    if !self.pair_eligible(b, entry, snap) {
-                        continue;
+                    if self.pair_eligible(b, entry, snap) {
+                        out.push(build_candidate(entry, entry, a, amt_a, b, snap, limits));
                     }
-                    out.push(build_candidate(entry, a, amt_a, b, snap, limits));
+                    // Arbitrase lintas-venue: leg balik di venue allowed lain.
+                    for entry2 in self.registry.entries() {
+                        if entry2.venue == entry.venue
+                            || !self.registry.is_venue_allowed(&entry2.venue)
+                        {
+                            continue;
+                        }
+                        if self.pair_eligible(b, entry2, snap) {
+                            out.push(build_candidate(entry, entry2, a, amt_a, b, snap, limits));
+                        }
+                    }
                 }
             }
         }
@@ -140,6 +151,7 @@ impl RouteSearch {
 /// expiry, dan source.
 fn build_candidate(
     entry: &flh_registry::VenueEntry,
+    entry_ba: &flh_registry::VenueEntry,
     a: &AssetId,
     amt_a: &Amount,
     b: &AssetId,
@@ -156,7 +168,7 @@ fn build_candidate(
         min_out: Amount::new(0, a.decimals),
     };
     let leg_ba = RouteLeg {
-        venue: entry.venue.clone(),
+        venue: entry_ba.venue.clone(),
         from: b.clone(),
         to: a.clone(),
         min_out: Amount::new(0, b.decimals),
@@ -164,15 +176,30 @@ fn build_candidate(
     Candidate {
         // ID deterministik & unik per (provider, block/slot, protokol, venue, pasangan token).
         // Label protokol = encode kanonik KV `ProtocolKind` (reuse API flh-domain).
-        id: format!(
-            "disc|{}|{}|{}|{}|{}|{}",
-            snap.reference.provider,
-            snap.reference.block_or_slot,
-            entry.venue.protocol.encode(),
-            entry.venue.address,
-            a.address_or_mint,
-            b.address_or_mint
-        ),
+        // Lintas-venue: suffiks venue leg balik agar unik vs same-venue.
+        id: if entry_ba.venue == entry.venue {
+            format!(
+                "disc|{}|{}|{}|{}|{}|{}",
+                snap.reference.provider,
+                snap.reference.block_or_slot,
+                entry.venue.protocol.encode(),
+                entry.venue.address,
+                a.address_or_mint,
+                b.address_or_mint
+            )
+        } else {
+            format!(
+                "disc|{}|{}|{}|{}|{}|{}|{}|{}",
+                snap.reference.provider,
+                snap.reference.block_or_slot,
+                entry.venue.protocol.encode(),
+                entry.venue.address,
+                a.address_or_mint,
+                b.address_or_mint,
+                entry_ba.venue.protocol.encode(),
+                entry_ba.venue.address
+            )
+        },
         chain: snap.reference.chain,
         route: vec![leg_ab, leg_ba],
         principal: a.clone(),
@@ -276,6 +303,41 @@ mod tests {
             expiry_ms: 5_000,
             now_ms: now,
         }
+    }
+
+    #[test]
+    fn cross_venue_arbitrage_candidates_generated_and_gated() {
+        let mut e1 = entry(
+            VerificationStatus::VerifiedOnchain,
+            vec![asset(A, "AAA"), asset(B, "BBB")],
+        );
+        e1.venue.address = "0xvenue-a".to_string();
+        let mut e2 = entry(
+            VerificationStatus::VerifiedOnchain,
+            vec![asset(A, "AAA"), asset(B, "BBB")],
+        );
+        e2.venue.address = "0xvenue-b".to_string();
+        let reg = make_registry(vec![e1.clone(), e2]);
+        let out = RouteSearch::new(reg).discover(&liq_snapshot(), &limits(1_500, 50));
+        // same-venue: 2 per venue x2 = 4; lintas-venue dua arah x2 pasangan luar = 4. Total 8.
+        assert_eq!(out.len(), 8, "4 same-venue + 4 cross-venue");
+        assert!(
+            out.iter().any(|c| c.route[0].venue.address == "0xvenue-a"
+                && c.route[1].venue.address == "0xvenue-b"
+                && c.principal.address_or_mint == A),
+            "kandidat arbitrase A->B lintas venue harus ada"
+        );
+        // Venue kedua hanya Documented: tanpa kandidat menyentuh venue-b.
+        let mut e2b = e1.clone();
+        e2b.venue.address = "0xvenue-b".to_string();
+        e2b.status = VerificationStatus::Documented;
+        let reg2 = make_registry(vec![e1, e2b]);
+        let out2 = RouteSearch::new(reg2).discover(&liq_snapshot(), &limits(1_500, 50));
+        assert!(
+            out2.iter()
+                .all(|c| c.route.iter().all(|l| l.venue.address != "0xvenue-b")),
+            "venue belum VerifiedOnchain tidak boleh muncul di route mana pun"
+        );
     }
 
     #[test]

@@ -1,52 +1,62 @@
 # AGENTS.md — Flash Loan Hunter
 
-> Provenance: turunan VERBATIM dari blueprint v0.4 (2026-11-22), sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`, §7.4 — salinan embed: `docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md`.
-> Blueprint adalah satu-satunya source of truth (§12.13). Perubahan aturan tetap dicatat di blueprint, bukan di file ini. File ini BUKAN permission system (lihat header §7.4).
+> Provenance: turunan blueprint v0.4 (2026-11-22), sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`, §7.4 — salinan embed: `docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md`.
+> Blueprint adalah satu-satunya source of truth (§12.13); perubahan aturan dicatat di blueprint/ADR, bukan file ini. File ini BUKAN permission system.
+> Embed blueprint di working tree bisa drift dari sha di atas — cek `git status`/`git diff` + hash sebelum mengklaim identik.
 
-## Status dan tujuan
+## Status: percaya sumber bertanggal, bukan file ini
 
-Blueprint ini adalah source of truth. Workspace, command, dependency, chain, adapter, dan implementasi belum boleh diasumsikan ada. Tugas agen dibatasi pada riset, dokumentasi, kode, dan pengujian offline yang diminta serta diotorisasi.
+- Repo adalah **prototip gated**, bukan live/production/audited/profit-ready. Jangan klaim signing/broadcast/on-chain/audit/profit; shipping tetap NO-GO sampai gate blueprint dan keputusan owner terpenuhi.
+- Angka test/tahap berubah cepat: baca `README.md` (Status), `CHANGELOG.md` [Unreleased], dan `docs/EVIDENCE.md`. Angka lama (207/21, 232/21, 270/22) historis — jangan disalin sebagai status kini. Bila konflik dengan `Cargo.toml`/CI, percaya config executable lalu jalankan ulang.
+- Rencana & blocker terbuka: `docs/plans/FLH-100-MASTER-PLAN.md`; spec H-04: `docs/evidence/H04-INTENT-VALIDATION-SPEC.md`. Slice yang belum diputuskan owner (registry/oracle, slippage, single vs multi-route, ABI per-venue) jangan diisi asumsi.
 
-## Peran
+## Batas keras
 
-- Planner/researcher: pecah permintaan menjadi scope, asumsi, bukti, dan acceptance criteria; jangan mengubah kode atau kebijakan risiko.
-- Implementer: buat perubahan terkecil yang lengkap; pertahankan pola repository; jangan memperluas chain, protokol, dependency, endpoint, atau strategi tanpa keputusan tercatat.
-- Tester/security reviewer: uji dari invariant dan trust boundary; bila mungkin reviewer berbeda dari implementer. Laporkan bukti dan risiko residual; jangan menyetujui pengecualian risiko sendiri.
-- Integrator: periksa diff, bukti tes, konflik kerja, dan dokumentasi; tidak melakukan merge/deploy/live promotion tanpa persetujuan manusia melalui proses terpisah.
+- Jangan baca/tampil/simpan/kirim secret, private key, seed, atau credential. `.gitignore` menutup `*.key`, `*secret*`, `.env*` — itu bukan izin memakai file semacam itu.
+- Jangan sign/send/broadcast/trigger transaksi live, jangan pilih endpoint bebas, jangan ubah risk policy/limit/allowlist/fee budget/kill switch/signer permission tanpa keputusan owner tercatat (blueprint/ADR).
+- Jangan commit/push/merge/deploy/publish tanpa otorisasi owner eksplisit. `scripts/push_flh.sh` adalah jalur publish 5-remote yang membaca file creds saat runtime — jangan jalankan/baca creds; nama remote di skrip bisa beda dari `git remote -v` aktual.
+- Working tree sering dirty: `git status` + `git diff` sebelum edit; jangan reset/overwrite perubahan user. Disk C ketat — jangan `cargo clean` tanpa izin; cek free space dulu.
+- Secure by Design (§7.4) adalah prinsip desain, bukan bukti keamanan kontrak/protokol target.
 
-## Skills, instruksi, dan konteks
+## Perintah (terverifikasi dari config/CI)
 
-- Periksa instruksi root dan yang berlaku pada direktori kerja. Verifikasi cara agent yang dipakai memuat dan menyelesaikan konflik instruksi; jangan mengasumsikan perilaku Codex berlaku universal.
-- Gunakan Skill hanya bila deskripsi/pemicunya cocok dengan tugas dan manfaatnya nyata. Baca instruksi yang relevan; buka referensi tambahan hanya saat dibutuhkan. Jangan memuat seluruh panduan/repo jika beberapa berkas terarah cukup.
-- Untuk proyek di masa depan, definisikan Skills dari prosedur, schema, test, dan postmortem proyek yang ditinjau. Jaga deskripsi pemicu spesifik, instruksi inti ringkas, referensi on-demand, dan uji aktivasi serta kasus false activation. Format Skill tidak memvalidasi kebenaran atau keamanan isinya.
-- Sebelum mengedit, baca file target, pemanggil, tipe/API, konfigurasi, test/fixture dan dokumentasi yang relevan. Periksa status/diff kerja yang sudah ada; jangan reset, menimpa, atau membuang perubahan user.
+`cargo`/`rustc` mungkin TIDAK ada di PATH shell baru — aktifkan dulu: PowerShell `$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"`, Git Bash `export PATH="$HOME/.cargo/bin:$PATH"`. Noise `NativeCommandError` di stderr PowerShell saat cargo sukses = abaikan, nilai dari exit/output.
 
-## Perubahan dan pengujian
+```bash
+cargo build  --offline --locked
+cargo test   --offline --locked
+cargo test   --release --offline --locked
+cargo clippy --offline --locked --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo test --offline --locked -p flh-live --lib parses_complete_intent   # test fokus (substring)
+cargo run  --offline --locked -q -p flh-executor   # WAJIB exit 2 (disabled-by-default)
+cargo run  --offline --locked -q -p flh-scanner    # read-only; exit 0 dengan baris REJECTED = fail-closed, bukan approved
+node --test tools/flh-bridge/test/bridge.test.mjs  # 5 test lulus
+```
 
-- Pahami alur data dan trust boundary sebelum memilih implementasi. Reuse helper/API yang ada; hindari abstraksi, dependency, wrapper, atau konfigurasi baru tanpa alasan.
-- Ukuran diff kecil bukan alasan menghapus validasi, error handling, logging keselamatan, atau cakupan uji. Jangan code-golf logika finansial.
-- Untuk parser, aritmetika, fee/profit/slippage, pemilihan route/chain, callback, atau logika bercabang, tambahkan/jalankan pengujian yang sesuai (unit/property/fuzz/replay/fork) dan edge case. Uji jaringan hanya pada fixture, fork lokal, testnet atau target lain yang secara eksplisit diotorisasi.
-- Jalankan lint/test/build yang relevan setelah perintah diverifikasi dari repository. Clippy adalah pemeriksaan statis; temuan performa perlu profiling dan benchmark representatif sebelum optimisasi. Laporkan hanya command dan hasil yang benar-benar dijalankan.
-- Paralelkan hanya riset atau tugas yang independen; serialisasikan perubahan pada file/state bersama. Tetapkan input, output, pemilik file, format hasil, dan handoff. Validasi provenance serta keluaran child/tool sebelum dipakai.
+CI (`.gitlab-ci.yml`) menjalankan test → clippy → fmt → cek executor exit 2; ia tidak menjalankan test release — release adalah gate lokal README, laporkan apa adanya.
 
-## Bukti, sumber daya, dan pelaporan
+## Peta workspace & trap
 
-- Gunakan sumber primer untuk klaim eksternal; catat judul, penulis/organisasi, versi/tanggal, status peer-review/preprint/dokumentasi, URL, temuan dan keterbatasan. Jangan menyamakan dokumentasi vendor dengan validasi independen.
-- Hemat waktu/konteks dengan membaca bahan minimum yang memutuskan acceptance criteria, mengelompokkan tool calls independen, memakai ulang bukti yang masih berlaku, dan menyimpan ringkasan keputusan. Jangan menghemat token dengan memangkas batas keselamatan atau bukti penting.
-- Bedakan fakta, inferensi, usulan, lulus, gagal, tidak dijalankan, dan belum diketahui. Jangan mengarang dukungan chain, hasil simulasi, test, audit, performa, profitabilitas, atau sumber.
-- Handoff menyebut perubahan, file, command/test yang benar-benar dijalankan dan hasilnya, sumber/versi, risiko tersisa, serta keputusan manusia yang diperlukan.
+- Root `Cargo.toml` = 22 member (20 crate + `apps/scanner` + `apps/executor`), **zero dependency eksternal** (hanya `std`, `publish=false`, edition 2021, `overflow-checks` di dev+release). Menambah dependensi eksternal adalah pelanggaran kontrak (`docs/evidence/SPEC-CONTRACT.md`).
+- **`apps/ui` BUKAN member root**: ia workspace terpisah (`[workspace]` sendiri, deps `eframe`/`toml`). Gate offline root tidak mencakupnya; jangan gabung ke root workspace.
+- Entrypoint: `apps/scanner` (fixture offline, tak pernah sign) dan `apps/executor` (`--preflight` = 16 cek + opsional `--preflight-intent <path>` parity dengan `decide`, tanpa network/sign; `--live` hanya bila `FLH_EXECUTOR_CONFIG` + `FLH_EXECUTOR_ENABLE` + kontrol `FLH_KILL_SWITCH` terpasang). Default `FLH_DRY_RUN=1`.
+- `crates/live` adalah jalur PLAN/gated: `parse_intent`/`decide`/`execute`/`execute_with_ledger` + ledger idempotent. Tidak ada key/URL/alamat live di crate; signer & RPC hanya lewat proses bridge.
+- `tools/flh-bridge` (Node 20+) satu-satunya bagian yang menyentuh network/signer: JSON per baris via stdin/stdout, whitelist metode RPC (termasuk `eth_getBlockByNumber` read-only untuk `nonce_tx`), host allowlist wajib via `FLH_RPC_ALLOWLIST_HOSTS`, userinfo URL selalu ditolak, multi-RPC failover via `FLH_RPC_URLS` (semua divalidasi di muka; failover hanya gagal transport), `FLH_SIGNER_CMD` di-parse tanpa shell (argumen berspasi wajib dikutip; kutip tak konsisten ditolak fail-closed). Uji hanya dengan fake RPC/signer fixture di `tools/flh-bridge/test/`.
+- `config/flh.example.toml` adalah contoh paper-only, bukan config live. Secret hanya sebagai referensi (`env:`/`keychain:`/`file:0600`).
+- Adapter (`aave`, `balancer`, `uniswap-v2/v3`, `kamino`, `solend`) berstatus `Unsupported`/`NotImplemented` untuk encode — jangan karang alamat/ABI/fee live. Venue/token hanya boleh lolos lewat registry sesuai status verifikasinya.
+- `graphify-out/` artefak regenerable (di-gitignore) — jangan edit sebagai sumber kebenaran.
 
-## Batas yang tidak dapat dikesampingkan
+## Invariant kode
 
-- Jangan membaca, meminta, menampilkan, menyimpan, mengirim, atau menggunakan private key, seed phrase, API key, credential, atau secret.
-- Perlakukan Secure by Design sebagai prinsip tanggung jawab desain dan secure defaults; itu bukan pengganti threat model, audit, atau bukti keamanan untuk kontrak/protokol target. [52]
-- Jangan memilih endpoint bebas; gunakan hanya endpoint/sumber yang disetujui dan dibatasi. Jangan mengeksploitasi target eksternal.
-- Jangan menandatangani, mengirim, menyiarkan, atau memicu transaksi live.
-- Jangan mengubah risk policy, limit, allowlist, fee budget, kill switch, signer permission, atau approval.
-- Jangan merge, deploy, mengaktifkan otonomi, atau mengklaim release siap tanpa persetujuan dan review manusia.
+- Uang = `Amount { raw: u128, decimals: u8 }`; tidak ada float di logika finansial; aritmetika checked, fee ceil, profit floor (§4.1, SPEC-CONTRACT).
+- Fail-closed: biaya/limit tak diketahui = `None` = REJECT; field wajib hilang di intent = error. Tidak ada default optimistis.
+- `#![forbid(unsafe_code)]`, tanpa panic di library code (`expect` hanya di test), error = enum manual + `Display` + `Error`. Tiap crate punya test: happy path + fail-closed + edge.
+- Header `lib.rs` memuat provenance blueprint — pertahankan pola itu saat menambah modul.
+- Perubahan terkecil yang lengkap; reuse helper yang ada; jangan perluas chain/protokol/endpoint/strategi tanpa keputusan tercatat. Logika finansial/parser/route wajib test edge case.
 
-## Eskalasi dan acceptance
+## Eskalasi & handoff
 
-Berhenti dan eskalasi jika scope/izin ambigu; perubahan memengaruhi dana/produksi/risk policy; sumber bertentangan; ada konflik dengan perubahan yang sudah ada; chain/fee/unit/finality/callback belum dipahami; ada secret/endpoint eksternal; atau tes penting tak dapat dijalankan.
+Berhenti dan eskalasi bila scope/izin ambigu; menyentuh dana/risk policy; chain/fee/unit/finality/callback belum dipahami; ada secret/endpoint eksternal; konflik dengan perubahan existing; atau test penting tak bisa dijalankan.
 
-Sebelum handoff, pastikan: scope dan acceptance criteria jelas; perubahan user dipertahankan; diff sesuai tujuan; pengujian relevan dijalankan di lingkungan berizin; klaim terhubung ke bukti; hasil yang belum diketahui dinyatakan; tidak ada secret, live transaction, perubahan kebijakan risiko, atau promosi tanpa persetujuan manusia.
+Handoff hanya melaporkan command yang benar-benar dijalankan + hasilnya; nyatakan yang tidak dijalankan/belum diketahui secara eksplisit (fakta vs inferensi vs usulan).

@@ -22,6 +22,16 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CorrelationId(pub String);
 
+impl CorrelationId {
+    /// Validasi konstruksi: tolak kosong, karakter kontrol, dan >128 byte.
+    pub fn new(value: &str) -> Option<Self> {
+        if value.is_empty() || value.len() > 128 || value.chars().any(|c| c.is_control()) {
+            return None;
+        }
+        Some(Self(value.to_string()))
+    }
+}
+
 impl fmt::Display for CorrelationId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -60,6 +70,12 @@ const KEYWORDS: &[&str] = &[
     "api-key",
     "apikey",
     "token=",
+    "token:",
+    "x-api-key",
+    "password",
+    "passwd",
+    "mnemonic",
+    "credential",
     "secret",
     "bearer",
     "seed",
@@ -68,7 +84,17 @@ const KEYWORDS: &[&str] = &[
 /// Keyword dengan nilai single-token: bila langsung diikuti `=`/`:` hanya NILAI
 /// (sampai delimiter) yang disembunyikan; keyword lain selalu menyembunyikan sisa baris.
 fn is_value_scoped(keyword: &str) -> bool {
-    matches!(keyword, "api_key" | "api-key" | "apikey" | "token=")
+    matches!(
+        keyword,
+        "api_key"
+            | "api-key"
+            | "apikey"
+            | "token="
+            | "token:"
+            | "x-api-key"
+            | "password"
+            | "passwd"
+    )
 }
 
 /// Redactor log konservatif (best-effort): menyembunyikan nilai di sekitar keyword
@@ -201,6 +227,21 @@ impl MetricsSink {
     /// Menambah counter metrik `metric` sebesar 1. Gunakan konstanta pub §11.1
     /// ([`FRESHNESS_GAP`], [`REJECT_COUNT`], dst.) sebagai nama — bukan string bebas.
     pub fn increment(&mut self, metric: &str) {
+        // Allowlist konstanta §11.1: nama bebas ditolak agar kardinalitas
+        // metrik tetap terbatas dan terdefinisi.
+        const ALLOWED: &[&str] = &[
+            FRESHNESS_GAP,
+            REJECT_COUNT,
+            SIM_RESULT,
+            FEE_EST_VS_ACTUAL,
+            SUBMISSION_STATUS,
+            KILL_SWITCH_TRIGGERS,
+            RPC_PROVIDER_DISAGREEMENT,
+            FAILED_ATTEMPT_COST,
+        ];
+        if !ALLOWED.contains(&metric) {
+            return;
+        }
         let counter = self.counters.entry(metric.to_string()).or_insert(0);
         *counter = counter.saturating_add(1);
     }
@@ -210,9 +251,11 @@ impl MetricsSink {
         self.counters.get(metric).copied().unwrap_or(0)
     }
 
-    /// Jumlah seluruh counter (diagnostik kecil).
+    /// Jumlah seluruh counter (diagnostik kecil); saturating, tidak panic.
     pub fn total(&self) -> u64 {
-        self.counters.values().sum()
+        self.counters
+            .values()
+            .fold(0u64, |a, b| a.saturating_add(*b))
     }
 
     /// Banyak nama metrik berbeda yang pernah dicatat.
@@ -331,6 +374,25 @@ mod tests {
         assert_eq!(KILL_SWITCH_TRIGGERS, "kill_switch_triggers");
         assert_eq!(RPC_PROVIDER_DISAGREEMENT, "rpc_provider_disagreement");
         assert_eq!(FAILED_ATTEMPT_COST, "failed_attempt_cost");
+    }
+
+    #[test]
+    fn redact_new_keywords_and_unknown_metric_ignored() {
+        for (input, secret) in [
+            ("password=hunter2", "hunter2"),
+            ("x-api-key: KEY12345", "KEY12345"),
+            ("token: abc987", "abc987"),
+            ("mnemonic: apple banana", "banana"),
+        ] {
+            let out = Redactor::redact(input);
+            assert!(!out.contains(secret), "{input} -> {out}");
+        }
+        let mut sink = MetricsSink::new();
+        sink.increment("nama-bebas-tidak-terdaftar");
+        assert_eq!(sink.distinct_metrics(), 0);
+        assert!(CorrelationId::new("").is_none());
+        assert!(CorrelationId::new("bad\nid").is_none());
+        assert!(CorrelationId::new("cand-1").is_some());
     }
 
     #[test]

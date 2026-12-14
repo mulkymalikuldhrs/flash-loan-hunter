@@ -21,6 +21,8 @@ command = "node tools/flh-bridge/bridge.mjs"
 allowlist_rpc_ids = ["local-fixture"]
 chain_id = 1
 signer_endpoint = "unix:///run/flh-signer.sock"
+# Wajib bila live aktif (H-05 full pinning): alamat signer expected (0x + 40 hex).
+# live.signer_address = 0x0000000000000000000000000000000000000000
 signer_secret_ref = "env:FLH_SIGNER_KEY_REF"
 
 [risk]
@@ -28,6 +30,10 @@ min_net_profit = "1000000:6"
 max_gas_or_compute = "2000000:6"
 daily_loss_limit = "100000000:6"
 max_slippage_bps = 50
+# Batas drawdown dari puncak equity (bps; 1000 = 10%). EDIT DI SINI untuk mengubahnya;
+# executor membaca kunci `policy.max_drawdown_bps` di live.conf dengan format yang sama.
+# Kosong/hilang -> preflight menolak start (fail-closed).
+max_drawdown_bps = 1000
 freshness_limit_ms = 2000
 
 [ui]

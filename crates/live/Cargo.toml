@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 flh-domain = { workspace = true }
 flh-risk-policy = { workspace = true }
+flh-broadcaster = { workspace = true }

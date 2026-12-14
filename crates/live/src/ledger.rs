@@ -43,8 +43,12 @@ pub enum Recovery {
     Refuse(LedgerSummary),
 }
 
-/// Putuskan recovery dari ledger. File hilang/error = error.
+/// Putuskan recovery dari ledger. File hilang = ledger kosong baru (Resume
+/// dengan summary default, sama seperti file kosong); error baca lain = error.
 pub fn recover_ledger(path: &str) -> Result<Recovery, LiveError> {
+    if !std::path::Path::new(path).exists() {
+        return Ok(Recovery::Resume(LedgerSummary::default()));
+    }
     let summary = reconcile_ledger(path)?;
     if summary.invalid > 0 {
         Ok(Recovery::Refuse(summary))
@@ -87,6 +91,14 @@ pub fn reconcile_ledger(path: &str) -> Result<LedgerSummary, LiveError> {
         )))
     })?;
     let mut summary = LedgerSummary::default();
+    #[derive(Clone, Copy, PartialEq)]
+    enum St {
+        Pending,
+        DryDone,
+        Completed,
+        Rejected,
+    }
+    let mut states: BTreeMap<String, St> = BTreeMap::new();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -104,23 +116,55 @@ pub fn reconcile_ledger(path: &str) -> Result<LedgerSummary, LiveError> {
             .and_then(|v| v.as_str())
             .or_else(|| value.get("outcome").and_then(|v| v.as_str()))
             .unwrap_or("");
-        let id = value
-            .get("idempotency_key")
+        let key_id = value.get("idempotency_key").and_then(|v| v.as_str());
+        let intent_id = value
+            .get("intent_id")
             .and_then(|v| v.as_str())
-            .or_else(|| value.get("intent_id").and_then(|v| v.as_str()))
-            .or_else(|| value.get("intent").and_then(|v| v.as_str()))
-            .unwrap_or("");
+            .or_else(|| value.get("intent").and_then(|v| v.as_str()));
+        let id = key_id.or(intent_id).unwrap_or("");
         if id.is_empty() {
+            summary.invalid += 1;
+            continue;
+        }
+        if kind == "submitted"
+            && matches!(value.get("now_ms").and_then(Json::as_u128), Some(t) if t > u64::MAX as u128)
+        {
             summary.invalid += 1;
             continue;
         }
         summary.lines += 1;
         let nonce = value.get("nonce").and_then(Json::as_u128);
+        // Kedua identifier dicatat: intent yang sama dengan field berubah
+        // punya key baru, tapi intent_id lamanya tetap menahan resend.
+        let mut ids: Vec<String> = vec![id.to_string()];
+        if let Some(k) = key_id {
+            if k != id && !ids.iter().any(|x| x == k) {
+                ids.push(k.to_string());
+            }
+        }
+        if let Some(i) = intent_id {
+            if i != id && !ids.iter().any(|x| x == i) {
+                ids.push(i.to_string());
+            }
+        }
+        // State machine per-id diproses URUT baca: planned_result palsu yang
+        // mendahului planned tidak membersihkan pending; error setelah
+        // planned_result mengembalikan pending; submitted setelah dry-run
+        // adalah baris forged → invalid + pending.
+        let mut counted_invalid = false;
         match kind {
             "submitted" => {
-                summary.completed.insert(id.to_string());
                 if let Some(hash) = value.get("tx_hash").and_then(Json::as_str) {
-                    summary.hashes.insert(id.to_string(), hash.to_string());
+                    match summary.hashes.get(id) {
+                        Some(existing) if !existing.eq_ignore_ascii_case(hash) => {
+                            summary.invalid += 1;
+                            counted_invalid = true;
+                        }
+                        Some(_) => {}
+                        None => {
+                            summary.hashes.insert(id.to_string(), hash.to_string());
+                        }
+                    }
                 }
                 if let Some(n) = nonce {
                     summary.nonces.insert(id.to_string(), n);
@@ -129,35 +173,76 @@ pub fn reconcile_ledger(path: &str) -> Result<LedgerSummary, LiveError> {
                     let t = t as u64;
                     summary.submitted_at.insert(id.to_string(), t);
                 }
+                for x in &ids {
+                    if states.get(x) == Some(&St::DryDone) {
+                        if !counted_invalid {
+                            summary.invalid += 1;
+                            counted_invalid = true;
+                        }
+                        states.insert(x.clone(), St::Pending);
+                    } else {
+                        states.insert(x.clone(), St::Completed);
+                    }
+                }
             }
             "rejected" => {
-                summary.rejected.insert(id.to_string());
+                for x in &ids {
+                    states.entry(x.clone()).or_insert(St::Rejected);
+                }
             }
-            "planned" | "error" => {
-                summary.pending.insert(id.to_string());
+            "planned" => {
                 if let Some(n) = nonce {
                     summary.nonces.insert(id.to_string(), n);
                 }
+                for x in &ids {
+                    if states.get(x) != Some(&St::Completed) {
+                        states.insert(x.clone(), St::Pending);
+                    }
+                }
+            }
+            "error" => {
+                if let Some(n) = nonce {
+                    summary.nonces.insert(id.to_string(), n);
+                }
+                for x in &ids {
+                    if states.get(x) == Some(&St::Completed) {
+                        if !counted_invalid {
+                            summary.invalid += 1;
+                            counted_invalid = true;
+                        }
+                    } else {
+                        states.insert(x.clone(), St::Pending);
+                    }
+                }
             }
             "planned_result" => {
-                // dry-run: ada planned + planned_result, tanpa side effect.
-                summary.dry_run_ids.insert(id.to_string());
+                for x in &ids {
+                    if states.get(x) == Some(&St::Pending) {
+                        states.insert(x.clone(), St::DryDone);
+                    }
+                }
             }
             _ => {
                 summary.invalid += 1;
             }
         }
     }
-    // Completed menang atas planned/error yang ada di baris lain (duplikat/
-    // restart); pending/rejected untuk key yang sama tidak boleh menahan resume.
-    summary.pending.retain(|id| !summary.completed.contains(id));
-    summary
-        .rejected
-        .retain(|id| !summary.completed.contains(id));
-    // planned + planned_result = dry-run, bukan pending (tidak ada side effect).
-    summary
-        .pending
-        .retain(|id| !summary.dry_run_ids.contains(id));
+    for (id, st) in &states {
+        match st {
+            St::Completed => {
+                summary.completed.insert(id.clone());
+            }
+            St::Pending => {
+                summary.pending.insert(id.clone());
+            }
+            St::DryDone => {
+                summary.dry_run_ids.insert(id.clone());
+            }
+            St::Rejected => {
+                summary.rejected.insert(id.clone());
+            }
+        }
+    }
     Ok(summary)
 }
 
@@ -208,8 +293,59 @@ mod tests {
         )
         .expect("append");
         let s = reconcile_ledger(&path).expect("reconcile");
+        // Kedua identifier dicatat agar resend dengan field berubah (key baru,
+        // intent_id sama) tetap tertahan resume_action.
         assert!(s.completed.contains("0xkey"));
-        assert!(!s.completed.contains("x"));
+        assert!(s.completed.contains("x"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn forged_order_does_not_clear_pending_and_hash_conflict_is_invalid() {
+        let path = temp_path("order");
+        // planned_result sebelum planned: tidak boleh membersihkan pending.
+        append_ledger(&path, r#"{"kind":"planned_result","intent_id":"a"}"#).expect("append");
+        append_ledger(&path, r#"{"kind":"planned","intent_id":"a"}"#).expect("append");
+        let s = reconcile_ledger(&path).expect("reconcile");
+        assert!(
+            s.pending.contains("a"),
+            "planned setelah forged result tetap pending"
+        );
+        // planned_result lalu error: kembali pending.
+        append_ledger(&path, r#"{"kind":"planned_result","intent_id":"a"}"#).expect("append");
+        append_ledger(&path, r#"{"kind":"error","intent_id":"a"}"#).expect("append");
+        let s = reconcile_ledger(&path).expect("reconcile");
+        assert!(s.pending.contains("a"));
+        // Hash submitted berbeda untuk id sama: invalid, hash pertama dipertahankan.
+        let path2 = temp_path("hash-conflict");
+        append_ledger(
+            &path2,
+            r#"{"kind":"submitted","intent_id":"b","tx_hash":"0xAA"}"#,
+        )
+        .expect("append");
+        append_ledger(
+            &path2,
+            r#"{"kind":"submitted","intent_id":"b","tx_hash":"0xBB"}"#,
+        )
+        .expect("append");
+        let s2 = reconcile_ledger(&path2).expect("reconcile");
+        assert_eq!(s2.invalid, 1);
+        assert_eq!(s2.hashes.get("b").map(|x| x.as_str()), Some("0xAA"));
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path2);
+    }
+
+    #[test]
+    fn submitted_at_overflow_is_invalid() {
+        let path = temp_path("ts-overflow");
+        append_ledger(
+            &path,
+            r#"{"kind":"submitted","intent_id":"x","now_ms":340282366920938463463374607431768211455}"#,
+        )
+        .expect("append");
+        let s = reconcile_ledger(&path).expect("reconcile");
+        assert_eq!(s.invalid, 1);
+        assert!(s.completed.is_empty());
         let _ = std::fs::remove_file(path);
     }
 
@@ -245,6 +381,16 @@ mod tests {
         let _ = std::fs::remove_file(resume);
         let _ = std::fs::remove_file(pending);
         let _ = std::fs::remove_file(bad);
+    }
+
+    #[test]
+    fn recover_missing_ledger_resumes_empty() {
+        let path = temp_path("missing");
+        let _ = std::fs::remove_file(&path);
+        match recover_ledger(&path).expect("recover missing") {
+            Recovery::Resume(state) => assert_eq!(state.lines, 0),
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 
     #[test]

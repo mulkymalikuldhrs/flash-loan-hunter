@@ -16,10 +16,24 @@
 //!   transaksi EIP-1559, tanda tangan lewat bridge proses terpisah (§8.1), kirim,
 //!   receipt, ledger. Default `FLH_DRY_RUN=1` (tidak menandatangani).
 //!
-//! Mode `--preflight`: mencetak checklist pra-aktivasi live (14 pemeriksaan) dan keluar 0
+//! Mode `--preflight`: mencetak checklist pra-aktivasi live (16 pemeriksaan) dan keluar 0
 //! hanya bila SEMUA lulus; selain itu exit 2. Preflight tidak menandatangani, tidak
 //! menghubungi jaringan, dan tidak membuka key — ia hanya memeriksa kelengkapan keputusan
 //! owner (limit, approval, signer terpisah, endpoint allowlist, kill switch).
+
+#![forbid(unsafe_code)]
+
+/// Tulis satu baris ke stdout tanpa panic bila pipe tertutup (EPIPE).
+macro_rules! logln {
+    () => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout().lock());
+    }};
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout().lock(), $($arg)*);
+    }};
+}
 
 use flh_executor::{config, guard, should_start, StartReason};
 
@@ -68,14 +82,14 @@ fn load_config() -> (Option<config::LiveConfig>, bool) {
     let path = match std::env::var_os("FLH_EXECUTOR_CONFIG") {
         Some(p) => p,
         None => {
-            println!("CONFIG: not present (FLH_EXECUTOR_CONFIG)");
+            logln!("CONFIG: not present (FLH_EXECUTOR_CONFIG)");
             return (None, false);
         }
     };
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(_) => {
-            println!("CONFIG: file unreadable (fail-closed)");
+            logln!("CONFIG: file unreadable (fail-closed)");
             return (None, false);
         }
     };
@@ -83,14 +97,14 @@ fn load_config() -> (Option<config::LiveConfig>, bool) {
         Ok(cfg) => (Some(cfg), true),
         Err(errors) => {
             for e in errors {
-                println!("CONFIG ERROR: {e}");
+                logln!("CONFIG ERROR: {e}");
             }
             (None, false)
         }
     }
 }
 
-fn run_preflight() -> ! {
+fn run_preflight(args: &[String]) -> ! {
     let (cfg, config_ok) = load_config();
     let (kill, kill_configured) = load_kill_switch();
     let checks = guard::preflight(
@@ -101,25 +115,58 @@ fn run_preflight() -> ! {
         now_ms(),
     );
 
-    println!("PREFLIGHT: live activation checklist (blueprint §10 / §17.1 I-6)");
+    logln!("PREFLIGHT: live activation checklist (blueprint §10 / §17.1 I-6)");
     let mut failed = 0usize;
     for check in &checks {
         let status = if check.passed { "PASS" } else { "FAIL" };
         if !check.passed {
             failed += 1;
         }
-        println!("[{status}] {} — {}", check.name, check.detail);
+        logln!("[{status}] {} — {}", check.name, check.detail);
     }
 
-    if config_ok && guard::is_ready(&checks) {
-        println!(
+    // Parity intent↔live (opsional): `--preflight-intent <path>` mengevaluasi
+    // intent pertama terhadap policy yang sama dengan jalur live (`decide`).
+    let mut intent_failed = false;
+    if let Some(pos) = args.iter().position(|a| a == "--preflight-intent") {
+        let parsed = args.get(pos + 1).and_then(|path| {
+            let text = std::fs::read_to_string(path).ok()?;
+            let line = text.lines().find(|l| !l.trim().is_empty())?;
+            let value = flh_live::json::parse(line.trim()).ok()?;
+            flh_live::parse_intent(&value).ok()
+        });
+        match parsed {
+            Some(intent) => {
+                let codes = match &cfg {
+                    Some(c) => guard::check_intent_against_policy(c, &kill, &intent, now_ms()),
+                    None => vec!["no_config".to_string()],
+                };
+                if codes.is_empty() {
+                    logln!("[PASS] intent against policy — ok");
+                } else {
+                    intent_failed = true;
+                    logln!("[FAIL] intent against policy — {}", codes.join(","));
+                }
+            }
+            None => {
+                intent_failed = true;
+                logln!("[FAIL] intent against policy — unreadable/unparseable");
+            }
+        }
+    }
+    if intent_failed {
+        failed += 1;
+    }
+
+    if config_ok && guard::is_ready(&checks) && !intent_failed {
+        logln!(
             "PREFLIGHT RESULT: READY — semua keputusan owner terbaca. \
              Bin ini tetap TIDAK menandatangani/mengirim (R1, §8.1): \
              eksekusi live ada di luar repo ini."
         );
         std::process::exit(0);
     }
-    println!(
+    logln!(
         "PREFLIGHT RESULT: NOT READY — {failed} pemeriksaan gagal (fail-closed). \
          Tidak ada aksi live."
     );
@@ -129,7 +176,7 @@ fn run_preflight() -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--preflight") {
-        run_preflight();
+        run_preflight(&args);
     }
 
     // Presence saja — path config bisa sensitif; nilainya tidak pernah dicetak (R9).
@@ -142,9 +189,16 @@ fn main() {
         Ok(StartReason::Enabled) => {
             // Aktivasi tetap ditolak bila kontrol kill tidak tersambung (FR-13).
             if !kill_configured {
-                println!(
+                logln!(
                     "EXECUTOR REFUSED: kill switch control not configured (FLH_KILL_SWITCH) (fail-closed)"
                 );
+                std::process::exit(2);
+            }
+            // Gate juga pada hasil parse, bukan hanya presence: config
+            // sampah tidak boleh menghasilkan START PERMITTED.
+            let (_cfg_gate, config_ok_gate) = load_config();
+            if !config_ok_gate {
+                logln!("EXECUTOR REFUSED: config live tidak valid (fail-closed)");
                 std::process::exit(2);
             }
             if args.iter().any(|a| a == "--live") {
@@ -154,18 +208,18 @@ fn main() {
                         flh_executor::runner::run_live(&cfg, &kill, kill_configured)
                     }
                     _ => {
-                        println!("LIVE REFUSED: config live tidak terbaca (fail-closed).");
+                        logln!("LIVE REFUSED: config live tidak terbaca (fail-closed).");
                         2
                     }
                 };
                 std::process::exit(code);
             }
-            println!(
+            logln!(
                 "EXECUTOR START PERMITTED (readiness gate only): jalankan `--live` untuk loop eksekusi; tanpa itu keluar tanpa aksi (blueprint §6.4, §8.1)."
             );
         }
         Err(reason) => {
-            println!("EXECUTOR REFUSED: {reason} (blueprint §6.4 disabled-by-default)");
+            logln!("EXECUTOR REFUSED: {reason} (blueprint §6.4 disabled-by-default)");
             // Satu-satunya penggunaan process::exit yang diizinkan pada workspace (kontrak).
             std::process::exit(2);
         }

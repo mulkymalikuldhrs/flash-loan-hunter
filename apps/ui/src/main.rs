@@ -54,6 +54,22 @@ fn kill_status() -> String {
     }
 }
 
+/// Setel `risk.max_drawdown_bps` (bps) pada tabel config, buat bila belum ada.
+/// Mengembalikan false bila bentuk tabel tidak sesuai (pemanggil menolak simpan).
+fn set_risk_drawdown(value: &mut toml::Value, bps: i64) -> bool {
+    let Some(table) = value.as_table_mut() else {
+        return false;
+    };
+    let risk = table
+        .entry("risk".to_string())
+        .or_insert_with(|| toml::Value::Table(Default::default()));
+    let Some(risk_table) = risk.as_table_mut() else {
+        return false;
+    };
+    risk_table.insert("max_drawdown_bps".to_string(), toml::Value::Integer(bps));
+    true
+}
+
 fn ledger_tail(config: &toml::Value, n: usize) -> String {
     let Some(p) = get(config, "executor.ledger_file").and_then(|v| v.as_str()) else {
         return "-".to_string();
@@ -85,6 +101,7 @@ struct UiApp {
     ledger: String,
     status: String,
     last_refresh: std::time::Instant,
+    drawdown_input: String,
 }
 
 impl UiApp {
@@ -98,6 +115,10 @@ impl UiApp {
         } else {
             "loaded".to_string()
         };
+        let drawdown_input = get(&value, "risk.max_drawdown_bps")
+            .and_then(|v| v.as_integer())
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "1000".to_string());
         UiApp {
             path: path.to_path_buf(),
             value,
@@ -105,6 +126,7 @@ impl UiApp {
             ledger,
             status,
             last_refresh: std::time::Instant::now(),
+            drawdown_input,
         }
     }
 
@@ -212,6 +234,10 @@ impl eframe::App for UiApp {
                         s(get(&self.value, "risk.min_net_profit"))
                     ));
                     ui.label(format!(
+                        "max_gas_or_compute: {}",
+                        s(get(&self.value, "risk.max_gas_or_compute"))
+                    ));
+                    ui.label(format!(
                         "daily_loss_limit: {}",
                         s(get(&self.value, "risk.daily_loss_limit"))
                     ));
@@ -219,6 +245,47 @@ impl eframe::App for UiApp {
                         "max_slippage_bps: {}",
                         i(get(&self.value, "risk.max_slippage_bps"))
                     ));
+                    ui.label(format!(
+                        "max_drawdown_bps: {}",
+                        i(get(&self.value, "risk.max_drawdown_bps"))
+                    ));
+                    ui.label(format!(
+                        "freshness_limit_ms: {}",
+                        i(get(&self.value, "risk.freshness_limit_ms"))
+                    ));
+                });
+                egui::CollapsingHeader::new("settings: risk drawdown (paper)").show(ui, |ui| {
+                    ui.label("Batas drawdown dari puncak equity (bps; 1000 = 10%). Rentang sah 1..=10000. Ini hanya menulis config paper; executor live membaca kunci policy.max_drawdown_bps di live.conf-nya sendiri.");
+                    ui.horizontal(|ui| {
+                        ui.label("max_drawdown_bps:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.drawdown_input)
+                                .desired_width(90.0),
+                        );
+                        if ui.button("Terapkan + Save").clicked() {
+                            self.status = match self.drawdown_input.trim().parse::<i64>() {
+                                Ok(bps) if (1..=10_000).contains(&bps) => {
+                                    match toml::from_str::<toml::Value>(&self.config_text) {
+                                        Ok(mut v) => {
+                                            if set_risk_drawdown(&mut v, bps) {
+                                                match toml::to_string(&v) {
+                                                    Ok(text) => {
+                                                        self.config_text = text;
+                                                        self.save()
+                                                    }
+                                                    Err(e) => format!("serialisasi gagal: {e}"),
+                                                }
+                                            } else {
+                                                "bentuk tabel [risk] tidak sesuai".to_string()
+                                            }
+                                        }
+                                        Err(e) => format!("parse error: {e}"),
+                                    }
+                                }
+                                _ => "max_drawdown_bps tidak valid (harus 1..=10000)".to_string(),
+                            };
+                        }
+                    });
                 });
                 egui::CollapsingHeader::new("ui").show(ui, |ui| {
                     ui.label(format!("backend: {}", s(get(&self.value, "ui.backend"))));
@@ -316,6 +383,18 @@ mod tests {
             value["bridge"]["signer_secret_ref"].as_str().unwrap(),
             "env:FLH_SIGNER_KEY_REF"
         );
+    }
+
+    #[test]
+    fn set_risk_drawdown_inserts_and_updates() {
+        let mut v: toml::Value = toml::from_str("[risk]\nmax_slippage_bps = 50\n").expect("parse");
+        assert!(super::set_risk_drawdown(&mut v, 500));
+        assert_eq!(v["risk"]["max_drawdown_bps"].as_integer(), Some(500));
+        assert!(super::set_risk_drawdown(&mut v, 1000));
+        assert_eq!(v["risk"]["max_drawdown_bps"].as_integer(), Some(1000));
+        let mut empty: toml::Value = toml::from_str("").expect("parse kosong");
+        assert!(super::set_risk_drawdown(&mut empty, 250));
+        assert_eq!(empty["risk"]["max_drawdown_bps"].as_integer(), Some(250));
     }
 
     #[test]

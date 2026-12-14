@@ -4,7 +4,7 @@
 
 **Owner/track:** Mulky (owner) + Hermes (orchestrator/implementer). Repo: `flash-loan-hunter`.
 **HEAD:** `1cf825a4b5193842a2e2d48768a07331e42ee750`, branch `main`; working tree berisi perubahan dokumentasi 2026-12-13 (belum commit/push).
-**Baseline:** 270 passed / 0 failed (22 package); build/clippy/fmt clean; executor default exit 2; bridge 3/4 (M-01) pre-fix, current 5/5 after 2026-12-13 quoted-arg fix. Current: 292/22 (baseline 270/22 sebelum penambahan H-01/T1.1). Detail `BASELINE-2026-12-13.md`.
+**Baseline:** 270 passed / 0 failed (22 package); build/clippy/fmt clean; executor default exit 2; bridge 3/4 (M-01) pre-fix, current 5/5 after 2026-12-13 quoted-arg fix. Current: 319/22 (baseline 270/22 sebelum penambahan H-01/T1.1). Detail `BASELINE-2026-12-13.md`.
 **Audit:** H-01..H-06, M-01..M-12; H-01 closed (runtime re-read); H-02..H-06 open/partial; M-01 closed; M-02..M-12 open/partial; `FLH-AUDIT-REPORT-2026-12-13.md`.
 **Rule:** satu sumber kebijakan = blueprint v0.4 (`sha256 993903aa…`); file ini hanya perencanaan/trace dan tidak membuat aturan baru (R8).
 
@@ -100,7 +100,7 @@ T6.1-T6.3 mainnet/expansion/AI (terpisah; tanpa eksesi)
 | `docs/decisions/ADR-014-pilot-scope.md` | Chain/venue/strategy/pilot (proposed) |
 | `docs/runbooks/` | Pause/kill, restart/recovery, duplicate/timeout, rollback, incident, secret rotation |
 | `docs/evidence/GO-NO-GO-*`, `RE-AUDIT-*`, `TESTNET-PILOT-*`, `FINDINGS-*` | Evidence ketika dibuat |
-| `README.md`, `CHANGELOG.md`, `docs/EVIDENCE.md` | Status 292/22 (baseline 270/22), H-01 closed, H-02..H-06 open, master plan links; no stale 207/232/21 |
+| `README.md`, `CHANGELOG.md`, `docs/EVIDENCE.md` | Status 319/22 (baseline 270/22), H-01 closed, H-02..H-06 open, master plan links; no stale 207/232/21 |
 
 **Rules:** no secrets/private keys/API keys/seed/personal data; placeholders only; `.gitignore` operator; secret scan; docs dry-run; link checker; no stale counts; no claim live/production/audited/profit without evidence; no commit/push/deploy/publish without approval. Re-audit docs vs code/CI; record version/date/commit.
 

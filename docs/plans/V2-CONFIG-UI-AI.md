@@ -204,6 +204,4 @@ bersih, dan `--dump` menampilkan `env=paper dry_run=true advisory_only=true
 signer_secret_ref=env:FLH_SIGNER_KEY_REF kill=not configured (fail-closed...)`.
 Fitur UI: auto-refresh 2s (config/ledger), panel **kill switch** (klasifikasi fail-closed sama
 dengan guard), **ledger tail**, dan **editor konfigurasi** (Validate/Save, aman untuk paper).
-Workspace inti **tidak berubah**: tetap 292/0, zero-dependency/offline. Engine agen proposal-only
-(desain di §5) masih fase berikutnya — belum jadi klaim. Push remote masih terblokir
-(GitHub 403; GitLab/Codeberg hang).
+Workspace inti **tidak berubah**: tetap 319/0, zero-dependency/offline. Engine agen proposal-only **sudah diterapkan** di `crates/ai-advisory/src/agents.rs` (`Proposal`/`ProposalAction`, tanpa sign/submit/execute; fail-closed tanpa `advisory_only`; ai-advisory 24, total 319/22). Push remote masih terblokir (GitHub 403; GitLab/Codeberg hang).

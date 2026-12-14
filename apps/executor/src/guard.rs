@@ -44,6 +44,22 @@ impl Check {
     }
 }
 
+/// Parity preflight↔live untuk satu intent: jalankan gate `decide` yang sama
+/// dengan jalur live terhadap policy dari config. Mengembalikan daftar kode
+/// reject (kosong = intent lulus gate). Loss hari ini dianggap 0 di sini —
+/// pemeriksaan freshness/decimals/limits yang bisa diprediksi dari config+intent.
+pub fn check_intent_against_policy(
+    cfg: &LiveConfig,
+    kill: &KillSwitch,
+    intent: &flh_live::Intent,
+    now_ms: u64,
+) -> Vec<String> {
+    match flh_live::decide(intent, &cfg.policy, kill, 0, now_ms) {
+        Ok(()) => Vec::new(),
+        Err(reasons) => reasons.iter().map(|r| r.code().to_string()).collect(),
+    }
+}
+
 /// `true` hanya bila SELURUH pemeriksaan lulus (fail-closed).
 pub fn is_ready(checks: &[Check]) -> bool {
     !checks.is_empty() && checks.iter().all(|c| c.passed)
@@ -98,6 +114,8 @@ pub struct DailyLossBudget {
 pub enum BudgetError {
     /// `decimals` limit dan nilai loss berbeda.
     DecimalsMismatch,
+    /// Persistensi sidecar loss gagal — stop fail-closed (bukan dianggap tercatat).
+    PersistenceFailed,
     /// Akumulasi overflow `u128`.
     Overflow,
     /// Akumulasi melewati `daily_loss_limit`.
@@ -108,6 +126,9 @@ impl std::fmt::Display for BudgetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BudgetError::DecimalsMismatch => write!(f, "decimals mismatch (fail-closed)"),
+            BudgetError::PersistenceFailed => {
+                write!(f, "loss sidecar persistence failed (fail-closed)")
+            }
             BudgetError::Overflow => write!(f, "daily loss accumulation overflow (fail-closed)"),
             BudgetError::Exceeded => write!(f, "daily_loss_limit exceeded (fail-closed)"),
         }
@@ -234,6 +255,18 @@ pub fn preflight(
         None => (false, false),
     };
 
+    let pin_ok = cfg
+        .and_then(|c| c.signer_address.as_deref())
+        .map(|a| {
+            let t = a.trim();
+            let hex = t
+                .strip_prefix("0x")
+                .or_else(|| t.strip_prefix("0X"))
+                .unwrap_or(t);
+            hex.len() == 40 && hex.chars().all(|c| c.is_ascii_hexdigit())
+        })
+        .unwrap_or(false);
+
     vec![
         Check::new(
             "config file present",
@@ -282,6 +315,15 @@ pub fn preflight(
             },
         ),
         Check::new(
+            "max_drawdown_bps set",
+            has(|p| p.max_drawdown_bps.is_some()),
+            if has(|p| p.max_drawdown_bps.is_some()) {
+                "ok"
+            } else {
+                "missing"
+            },
+        ),
+        Check::new(
             "freshness_limit_ms set",
             has(|p| p.freshness_limit_ms.is_some()),
             if has(|p| p.freshness_limit_ms.is_some()) {
@@ -307,6 +349,15 @@ pub fn preflight(
                 "ok"
             } else {
                 "missing"
+            },
+        ),
+        Check::new(
+            "signer address pin configured",
+            pin_ok,
+            if pin_ok {
+                "ok"
+            } else {
+                "missing (live.signer_address wajib)"
             },
         ),
         Check::new(
@@ -353,12 +404,14 @@ mod tests {
                 max_slippage_bps: Some(50),
                 max_gas_or_compute: Some(amount(2_000_000)),
                 daily_loss_limit: Some(amount(100_000_000)),
+                max_drawdown_bps: Some(1_000),
                 freshness_limit_ms: Some(2_000),
             },
             approval_id: Some("ADR-FIXTURE".to_string()),
             approval_expires_ms: Some(2_000_000),
             signer_endpoint_configured: true,
             rpc_endpoint_id_configured: true,
+            signer_address: Some("1111111111111111111111111111111111111111".to_string()),
         }
     }
 
@@ -494,7 +547,7 @@ mod tests {
         let kill = KillSwitch::new();
         let checks = preflight(Some(&c), true, &kill, true, 1_000);
         assert!(is_ready(&checks), "semua terisi → READY: {checks:?}");
-        assert_eq!(checks.len(), 14);
+        assert_eq!(checks.len(), 16);
     }
 
     #[test]
@@ -525,6 +578,7 @@ mod tests {
         let mut c = cfg();
         c.policy.max_slippage_bps = None;
         c.policy.daily_loss_limit = None;
+        c.policy.max_drawdown_bps = None;
         let checks = preflight(Some(&c), true, &KillSwitch::new(), true, 1_000);
         assert!(!is_ready(&checks));
         let failed: Vec<_> = checks
@@ -534,6 +588,7 @@ mod tests {
             .collect();
         assert!(failed.contains(&"max_slippage_bps set"));
         assert!(failed.contains(&"daily_loss_limit set"));
+        assert!(failed.contains(&"max_drawdown_bps set"));
     }
 
     #[test]
@@ -546,5 +601,48 @@ mod tests {
                 "detail harus statis: {check:?}"
             );
         }
+    }
+
+    #[test]
+    fn intent_parity_valid_passes_and_decimals_mismatch_fails() {
+        let c = cfg();
+        let intent = flh_live::Intent {
+            id: "cand-1".to_string(),
+            chain_id: 11_155_111,
+            receiver: vec![0x11; 20],
+            selector: [0xde, 0xad, 0xbe, 0xef],
+            token: vec![0x22; 20],
+            amount_raw: 1_000_000_000,
+            asset_decimals: 6,
+            native_decimals: 6,
+            est_net_profit: amount(5_000_000),
+            gas_limit: 21_000,
+            max_fee_per_gas: 10,
+            max_priority_fee_per_gas: 5,
+            expiry_ms: 2_000_000,
+            snapshot_ms: 999_000,
+        };
+        assert!(
+            check_intent_against_policy(&c, &KillSwitch::new(), &intent, 1_000_000).is_empty(),
+            "intent fixture valid harus lolos parity"
+        );
+        let mut bad = intent.clone();
+        bad.native_decimals = 18;
+        let codes = check_intent_against_policy(&c, &KillSwitch::new(), &bad, 1_000_000);
+        assert!(codes.iter().any(|x| x == "native_decimals"), "{codes:?}");
+    }
+
+    #[test]
+    fn preflight_requires_signer_pin() {
+        let mut c = cfg();
+        c.signer_address = None;
+        let checks = preflight(Some(&c), true, &KillSwitch::new(), true, 1_000);
+        assert!(!is_ready(&checks));
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.name == "signer address pin configured" && !c.passed),
+            "check pin harus gagal saat signer_address kosong"
+        );
     }
 }

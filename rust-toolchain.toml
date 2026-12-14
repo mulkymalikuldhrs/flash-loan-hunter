@@ -1,7 +1,7 @@
 # Provenance: blueprint v0.4 (sha256 993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3) §17.2.
 # §17.2: pin Rust toolchain, target, komponen formatter/linter, dan Cargo.lock; jalankan build/test terkunci.
-# Catatan: pin versi eksak saat FLH-V1 setelah toolchain tersedia (§17.2); channel "stable" dipakai sementara.
+# Catatan: dipin eksak 1.100.1 (2026-12-14; image CI rust:1.100.1-slim terverifikasi ada).
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]

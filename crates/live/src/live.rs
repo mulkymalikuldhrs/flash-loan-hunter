@@ -17,6 +17,13 @@ use crate::bridge::{BridgeError, ChainBridge, Receipt};
 use crate::keccak::{keccak256, to_hex};
 use crate::tx::{encode_call, AbiArg, Eip1559Tx, TxError};
 
+/// Batas atas desimal aset/numeraire yang dianggap wajar (H-04 slice).
+pub(crate) const MAX_ASSET_DECIMALS: u8 = 30;
+/// Batas desimal biaya native (EVM: 18).
+pub(crate) const MAX_NATIVE_DECIMALS: u8 = 18;
+/// Batas bawah desimal native: wei tidak boleh 0 desimal.
+pub(crate) const MIN_NATIVE_DECIMALS: u8 = 1;
+
 /// Satu peluang yang sudah lolos registry + simulator, siap dieksekusi.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intent {
@@ -57,6 +64,15 @@ pub enum Reject {
     ProfitBelowMinimum,
     LossBudgetExceeded,
     DecimalsMismatch(&'static str),
+    InvalidAssetDecimals,
+    InvalidNativeDecimals,
+    InvalidEstDecimals,
+    InvalidId,
+    InvalidChain,
+    InvalidTiming,
+    InvalidLimits,
+    InvalidAddress,
+    ChainMismatch,
 }
 
 impl Reject {
@@ -72,6 +88,15 @@ impl Reject {
             Reject::ProfitBelowMinimum => "profit_below_minimum",
             Reject::LossBudgetExceeded => "daily_loss_budget_exceeded",
             Reject::DecimalsMismatch(name) => name,
+            Reject::InvalidAssetDecimals => "invalid_asset_decimals",
+            Reject::InvalidNativeDecimals => "invalid_native_decimals",
+            Reject::InvalidEstDecimals => "invalid_est_decimals",
+            Reject::InvalidId => "invalid_id",
+            Reject::InvalidChain => "invalid_chain",
+            Reject::InvalidTiming => "invalid_timing",
+            Reject::InvalidLimits => "invalid_limits",
+            Reject::InvalidAddress => "invalid_address",
+            Reject::ChainMismatch => "chain_mismatch",
         }
     }
 }
@@ -136,6 +161,41 @@ pub fn decide(
     now_ms: u64,
 ) -> Result<(), Vec<Reject>> {
     let mut reasons = Vec::new();
+    // H-04 slice: identitas/timing/limit fail-closed untuk Intent publik.
+    if intent.id.trim().is_empty() || intent.id.chars().any(|c| c.is_control()) {
+        reasons.push(Reject::InvalidId);
+    }
+    if intent.receiver.len() != 20
+        || intent.token.len() != 20
+        || intent.receiver.iter().all(|b| *b == 0)
+        || intent.token.iter().all(|b| *b == 0)
+    {
+        reasons.push(Reject::InvalidAddress);
+    }
+    if intent.chain_id == 0 {
+        reasons.push(Reject::InvalidChain);
+    }
+    if intent.snapshot_ms > intent.expiry_ms || intent.snapshot_ms > now_ms {
+        reasons.push(Reject::InvalidTiming);
+    }
+    if intent.gas_limit == 0
+        || intent.max_fee_per_gas == 0
+        || intent.max_priority_fee_per_gas > intent.max_fee_per_gas
+    {
+        reasons.push(Reject::InvalidLimits);
+    }
+    // H-04 slice: tolak decimals tidak wajar pada intent (fail-closed), kumpulkan
+    // semua alasan tanpa early return. Batas atas aset/numeraire 30, native 1..=18.
+    if intent.asset_decimals > MAX_ASSET_DECIMALS {
+        reasons.push(Reject::InvalidAssetDecimals);
+    }
+    if intent.native_decimals < MIN_NATIVE_DECIMALS || intent.native_decimals > MAX_NATIVE_DECIMALS
+    {
+        reasons.push(Reject::InvalidNativeDecimals);
+    }
+    if intent.est_net_profit.decimals() > MAX_ASSET_DECIMALS {
+        reasons.push(Reject::InvalidEstDecimals);
+    }
     if kill.engaged {
         reasons.push(Reject::KillSwitchEngaged);
     }
@@ -170,6 +230,17 @@ pub fn decide(
             None
         }
     };
+    if policy.max_slippage_bps.is_none() {
+        reasons.push(Reject::MissingLimit("max_slippage_bps"));
+    }
+    match policy.max_drawdown_bps {
+        None => reasons.push(Reject::MissingLimit("max_drawdown_bps")),
+        Some(v) if !(1..=10_000).contains(&v) => reasons.push(Reject::InvalidLimits),
+        _ => {}
+    }
+    if matches!(policy.max_slippage_bps, Some(v) if v > 10_000) {
+        reasons.push(Reject::InvalidLimits);
+    }
 
     if let Some(limit) = freshness {
         if now_ms.saturating_sub(intent.snapshot_ms) > limit {
@@ -277,6 +348,25 @@ pub fn build_tx(intent: &Intent, nonce: u128) -> Result<Eip1559Tx, LiveError> {
     Ok(tx)
 }
 
+/// Alamat signer kanonik `0x` + 40 hex (bridge melaporkan bentuk ini).
+fn is_valid_signer_address(address: &str) -> bool {
+    let t = address.trim();
+    let hex = t
+        .strip_prefix("0x")
+        .or_else(|| t.strip_prefix("0X"))
+        .unwrap_or(t);
+    hex.len() == 40 && hex.chars().all(|c| c.is_ascii_hexdigit()) && t.len() - hex.len() == 2
+}
+
+fn validate_signature_shape(sig: &crate::tx::Signature) -> Result<(), LiveError> {
+    if sig.y_parity > 1 || sig.r.iter().all(|b| *b == 0) || sig.s.iter().all(|b| *b == 0) {
+        return Err(LiveError::Bridge(BridgeError::Remote(
+            "signature tidak valid (bentuk)".to_string(),
+        )));
+    }
+    Ok(())
+}
+
 /// Eksekusi satu intent. `dry_run` menghentikan sebelum tanda tangan.
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
@@ -291,7 +381,17 @@ pub fn execute(
     poll_delay_ms: u64,
 ) -> Result<Outcome, LiveError> {
     decide(intent, policy, kill, loss_today_raw, now_ms).map_err(LiveError::Rejected)?;
+    // Binding chain: jangan tanda/kirim di chain yang bukan milik intent.
+    let chain_id = chain.chain_id().map_err(LiveError::Bridge)?;
+    if chain_id != intent.chain_id {
+        return Err(LiveError::Rejected(vec![Reject::ChainMismatch]));
+    }
     let address = chain.address().map_err(LiveError::Bridge)?;
+    if !is_valid_signer_address(&address) {
+        return Err(LiveError::Bridge(BridgeError::Remote(
+            "signer address tidak valid (fail-closed)".to_string(),
+        )));
+    }
     let nonce = chain.nonce(&address).map_err(LiveError::Bridge)?;
     let tx = build_tx(intent, nonce)?;
     execute_after_decide(chain, tx, dry_run, receipt_polls, poll_delay_ms)
@@ -319,9 +419,13 @@ fn execute_after_decide(
         });
     }
 
+    if !dry_run && receipt_polls == 0 {
+        return Err(LiveError::Rejected(vec![Reject::InvalidLimits]));
+    }
     let signature = chain
         .sign_hash(&signing_hash, tx.chain_id)
         .map_err(LiveError::Bridge)?;
+    validate_signature_shape(&signature)?;
     let raw = tx.encode_signed(&signature);
     let local_hash = format!("0x{}", to_hex(&tx.hash_with(&signature)));
     let remote_hash = chain.send_raw(&raw_hex(&raw)).map_err(LiveError::Bridge)?;
@@ -344,6 +448,11 @@ fn execute_after_decide(
         }
     }
     let receipt = final_receipt.ok_or_else(|| LiveError::NoReceipt(remote_hash.clone()))?;
+    if receipt.gas_used > tx.gas_limit || receipt.effective_gas_price > tx.max_fee_per_gas {
+        return Err(LiveError::Bridge(BridgeError::Remote(
+            "receipt melebihi batas tx (fail-closed)".to_string(),
+        )));
+    }
     let cost_raw = receipt
         .gas_used
         .checked_mul(receipt.effective_gas_price)
@@ -373,20 +482,88 @@ pub fn execute_with_ledger(
     ledger_path: &str,
 ) -> Result<Outcome, LiveError> {
     decide(intent, policy, kill, loss_today_raw, now_ms).map_err(LiveError::Rejected)?;
+    if !dry_run && receipt_polls == 0 {
+        return Err(LiveError::Rejected(vec![Reject::InvalidLimits]));
+    }
+    // Binding chain: jangan tanda/kirim di chain yang bukan milik intent.
+    let chain_id = chain.chain_id().map_err(LiveError::Bridge)?;
+    if chain_id != intent.chain_id {
+        return Err(LiveError::Rejected(vec![Reject::ChainMismatch]));
+    }
     let key = idempotency_key(intent);
+    // H-03: jangan blind resend/replan. Kalau ledger sudah punya intent ini
+    // (submitted/completed atau pending planned/error), tolak SEBELUM side effect
+    // agar tidak ada baris `planned` kedua atau kirim ulang tanpa reconcile.
+    let summary = if std::path::Path::new(ledger_path).exists() {
+        crate::reconcile_ledger(ledger_path)?
+    } else {
+        crate::LedgerSummary::default()
+    };
+    match crate::resume_action(&summary, &intent.id, &key) {
+        crate::ResumeAction::Resume => {}
+        crate::ResumeAction::SkipCompleted => {
+            return Err(LiveError::Bridge(BridgeError::Remote(format!(
+                "intent '{}' sudah submitted di ledger; tidak boleh kirim ulang (blind resend)",
+                intent.id
+            ))))
+        }
+        crate::ResumeAction::StopPending => {
+            return Err(LiveError::Bridge(BridgeError::Remote(format!(
+                "intent '{}' masih pending di ledger; operator reconcile dulu, tanpa blind resend",
+                intent.id
+            ))))
+        }
+        crate::ResumeAction::RefuseInvalid => {
+            return Err(LiveError::Bridge(BridgeError::Remote(format!(
+                "ledger invalid untuk intent '{}'; fail-closed",
+                intent.id
+            ))))
+        }
+    }
     let address = chain.address().map_err(LiveError::Bridge)?;
+    if !is_valid_signer_address(&address) {
+        return Err(LiveError::Bridge(BridgeError::Remote(
+            "signer address tidak valid (fail-closed)".to_string(),
+        )));
+    }
     let nonce = chain.nonce(&address).map_err(LiveError::Bridge)?;
     let tx = build_tx(intent, nonce)?;
     let planned = format!(
-        "{{\"kind\":\"planned\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"chain_id\":{},\"nonce\":{},\"now_ms\":{}}}",
+        "{{\"kind\":\"planned\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"chain_id\":{},\"nonce\":{},\"signer\":\"{}\",\"now_ms\":{}}}",
         json_escape(&intent.id),
         json_escape(&key),
         intent.chain_id,
         nonce,
+        json_escape(&address),
         now_ms
     );
     append_ledger(ledger_path, &planned)
         .map_err(|e| LiveError::Bridge(BridgeError::Remote(format!("ledger write failed: {e}"))))?;
+
+    // TOCTOU rescan: proses lain bisa menulis planned yang sama di antara
+    // scan awal dan append kita. Duplikat key → abort SEBELUM sign/send.
+    {
+        let text = std::fs::read_to_string(ledger_path).map_err(|e| {
+            LiveError::Bridge(BridgeError::Remote(format!("ledger write failed: {e}")))
+        })?;
+        let mut planned_count = 0usize;
+        for l in text.lines() {
+            if let Ok(v) = crate::json::parse(l.trim()) {
+                let is_planned =
+                    v.get("kind").and_then(crate::json::Json::as_str) == Some("planned");
+                let same_key = v.get("idempotency_key").and_then(crate::json::Json::as_str)
+                    == Some(key.as_str());
+                if is_planned && same_key {
+                    planned_count += 1;
+                }
+            }
+        }
+        if planned_count > 1 {
+            return Err(LiveError::Bridge(BridgeError::Remote(
+                "planned duplikat terdeteksi setelah append (race); abort sebelum sign".to_string(),
+            )));
+        }
+    }
 
     let result = execute_after_decide(chain, tx, dry_run, receipt_polls, poll_delay_ms);
 
@@ -407,7 +584,7 @@ pub fn execute_with_ledger(
             cost_raw,
             success,
         }) => format!(
-            "{{\"kind\":\"submitted\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"tx_hash\":\"{}\",\"nonce\":{},\"now_ms\":{},\"gas_used\":{},\"cost_raw\":{},\"success\":{}}}",
+            "{{\"kind\":\"submitted\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\",\"tx_hash\":\"{}\",\"nonce\":{},\"now_ms\":{},\"gas_used\":{},\"cost_raw\":{},\"success\":{},\"pnl_unknown\":true}}",
             json_escape(&intent.id),
             json_escape(&key),
             json_escape(tx_hash),
@@ -463,7 +640,8 @@ pub fn append_ledger(path: &str, line: &str) -> std::io::Result<()> {
     }
     let mut file = options.open(path)?;
     file.write_all(line.as_bytes())?;
-    file.write_all(b"\n")
+    file.write_all(b"\n")?;
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -481,6 +659,10 @@ mod tests {
         fail_send: bool,
         wrong_hash: bool,
         nonce_txs: BTreeMap<u128, String>,
+        chain_id: u64,
+        address: String,
+        sig: Signature,
+        inject_on_nonce: Option<(String, String)>,
     }
 
     impl FakeChain {
@@ -497,35 +679,38 @@ mod tests {
                 fail_send: false,
                 wrong_hash: false,
                 nonce_txs: BTreeMap::new(),
+                chain_id: 11155111,
+                address: "0x1111111111111111111111111111111111111111".to_string(),
+                sig: Signature {
+                    r: [0x01; 32],
+                    s: [0x02; 32],
+                    y_parity: 0,
+                },
+                inject_on_nonce: None,
             }
         }
     }
 
     impl ChainBridge for FakeChain {
         fn address(&mut self) -> Result<String, BridgeError> {
-            Ok("0x1111111111111111111111111111111111111111".to_string())
+            Ok(self.address.clone())
         }
         fn nonce(&mut self, _address: &str) -> Result<u128, BridgeError> {
+            if let Some((path, line)) = &self.inject_on_nonce {
+                let _ = crate::append_ledger(path, line);
+            }
             Ok(self.nonce)
         }
         fn sign_hash(&mut self, _hash: &[u8], _chain_id: u64) -> Result<Signature, BridgeError> {
             self.sign_calls += 1;
-            Ok(Signature {
-                r: [0x01; 32],
-                s: [0x02; 32],
-                y_parity: 0,
-            })
+            Ok(self.sig.clone())
         }
         fn send_raw(&mut self, raw: &str) -> Result<String, BridgeError> {
             if self.fail_send {
                 return Err(BridgeError::Remote("simulated send failure".to_string()));
             }
             let tx = build_tx(&intent_fixture(), 3).expect("fixture");
-            let sig = Signature {
-                r: [0x01; 32],
-                s: [0x02; 32],
-                y_parity: 0,
-            };
+            let sig = self.sig.clone();
             let hash = format!("0x{}", to_hex(&tx.hash_with(&sig)));
             if self.wrong_hash {
                 return Ok("0xdeadbeef".to_string());
@@ -535,6 +720,9 @@ mod tests {
         }
         fn receipt(&mut self, _hash: &str) -> Result<Option<Receipt>, BridgeError> {
             Ok(self.receipt.clone())
+        }
+        fn chain_id(&mut self) -> Result<u64, BridgeError> {
+            Ok(self.chain_id)
         }
         fn nonce_tx(&mut self, nonce: u128) -> Result<Option<String>, BridgeError> {
             Ok(self.nonce_txs.get(&nonce).cloned())
@@ -552,6 +740,7 @@ mod tests {
             max_slippage_bps: Some(50),
             max_gas_or_compute: Some(amount(1_000_000_000_000_000, 18)),
             daily_loss_limit: Some(amount(1_000_000_000_000_000_000, 18)),
+            max_drawdown_bps: Some(1_000),
             freshness_limit_ms: Some(2_000),
         }
     }
@@ -663,6 +852,99 @@ mod tests {
         assert!(reasons.contains(&Reject::MissingLimit("max_gas_or_compute")));
         assert!(reasons.contains(&Reject::MissingLimit("daily_loss_limit")));
         assert!(reasons.contains(&Reject::MissingLimit("freshness_limit_ms")));
+        assert!(reasons.contains(&Reject::MissingLimit("max_slippage_bps")));
+        assert!(reasons.contains(&Reject::MissingLimit("max_drawdown_bps")));
+    }
+
+    #[test]
+    fn decide_rejects_zero_address_and_bad_ranges_direct_intent() {
+        let mut intent = intent_fixture();
+        intent.receiver = vec![0u8; 20];
+        let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
+        assert!(reasons.contains(&Reject::InvalidAddress), "{reasons:?}");
+        let mut intent = intent_fixture();
+        intent.token = vec![0x22u8; 19];
+        let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
+        assert!(reasons.contains(&Reject::InvalidAddress), "{reasons:?}");
+        let mut p = policy();
+        p.max_drawdown_bps = Some(0);
+        p.max_slippage_bps = Some(50_000);
+        let reasons = decide(&intent_fixture(), &p, &KillSwitch::new(), 0, 1_500).unwrap_err();
+        assert!(reasons.contains(&Reject::InvalidLimits), "{reasons:?}");
+    }
+
+    #[test]
+    fn garbage_signer_zero_sig_polls0_and_lying_receipt_fail_closed() {
+        // Signer address sampah: ditolak sebelum sign.
+        let mut chain = FakeChain::new();
+        chain.address = "xyz".to_string();
+        let err = execute(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            1,
+            0,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::Bridge(_)), "{err:?}");
+        assert_eq!(chain.sign_calls, 0);
+        // Signature nol: ditolak sebelum send.
+        let mut chain = FakeChain::new();
+        chain.sig.r = [0u8; 32];
+        let err = execute(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            1,
+            0,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::Bridge(_)), "{err:?}");
+        assert!(chain.sent.is_empty());
+        // polls=0 non-dry-run: ditolak sebelum sign.
+        let mut chain = FakeChain::new();
+        let err = execute(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            0,
+            0,
+        )
+        .unwrap_err();
+        assert_eq!(err, LiveError::Rejected(vec![Reject::InvalidLimits]));
+        assert_eq!(chain.sign_calls, 0);
+        // Receipt berbohong (gas > limit tx): error fail-closed.
+        let mut chain = FakeChain::new();
+        chain.receipt = Some(Receipt {
+            success: true,
+            gas_used: 999_999_999,
+            effective_gas_price: 2_000_000_000,
+        });
+        let err = execute(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            1,
+            0,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::Bridge(_)), "{err:?}");
     }
 
     #[test]
@@ -681,6 +963,144 @@ mod tests {
         let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
         assert!(reasons.contains(&Reject::ProfitBelowMinimum));
         assert!(reasons.contains(&Reject::FeeOverLimit));
+    }
+
+    #[test]
+    fn out_of_range_decimals_on_direct_intent_are_rejected() {
+        let mut intent = intent_fixture();
+        intent.asset_decimals = 31;
+        let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
+        assert!(reasons.contains(&Reject::InvalidAssetDecimals));
+
+        let mut intent = intent_fixture();
+        intent.native_decimals = 0;
+        let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
+        assert!(reasons.contains(&Reject::InvalidNativeDecimals));
+
+        let mut intent = intent_fixture();
+        intent.native_decimals = 19;
+        let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
+        assert!(reasons.contains(&Reject::InvalidNativeDecimals));
+
+        let mut intent = intent_fixture();
+        intent.est_net_profit = amount(5_000_000, 31);
+        let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
+        assert!(reasons.contains(&Reject::InvalidEstDecimals));
+    }
+
+    /// Kasus H-04 (identitas/timing/limit) untuk diuji lewat jalur `execute*`.
+    fn invalid_intent_cases() -> Vec<(&'static str, Intent, Reject)> {
+        let mut empty_id = intent_fixture();
+        empty_id.id = "   ".to_string();
+
+        let mut zero_chain = intent_fixture();
+        zero_chain.chain_id = 0;
+
+        let mut snapshot_after_expiry = intent_fixture();
+        snapshot_after_expiry.snapshot_ms = 3_000;
+        snapshot_after_expiry.expiry_ms = 2_000;
+
+        let mut snapshot_in_future = intent_fixture();
+        snapshot_in_future.snapshot_ms = 3_000;
+        snapshot_in_future.expiry_ms = 4_000;
+
+        let mut zero_gas = intent_fixture();
+        zero_gas.gas_limit = 0;
+
+        let mut zero_max_fee = intent_fixture();
+        zero_max_fee.max_fee_per_gas = 0;
+
+        let mut priority_over_max = intent_fixture();
+        priority_over_max.max_priority_fee_per_gas = 3_000_000_000;
+
+        vec![
+            ("id kosong", empty_id, Reject::InvalidId),
+            ("chain 0", zero_chain, Reject::InvalidChain),
+            (
+                "snapshot > expiry",
+                snapshot_after_expiry,
+                Reject::InvalidTiming,
+            ),
+            ("snapshot > now", snapshot_in_future, Reject::InvalidTiming),
+            ("gas 0", zero_gas, Reject::InvalidLimits),
+            ("max fee 0", zero_max_fee, Reject::InvalidLimits),
+            (
+                "priority > max fee",
+                priority_over_max,
+                Reject::InvalidLimits,
+            ),
+        ]
+    }
+
+    #[test]
+    fn invalid_identity_timing_and_limits_on_direct_intent_are_rejected() {
+        for (label, intent, expected) in invalid_intent_cases() {
+            let reasons = decide(&intent, &policy(), &KillSwitch::new(), 0, 1_500).unwrap_err();
+            assert!(
+                reasons.contains(&expected),
+                "{label}: harus {expected:?}, dapat {reasons:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn execute_rejects_invalid_intent_before_side_effect() {
+        for (label, intent, expected) in invalid_intent_cases() {
+            let mut chain = FakeChain::new();
+            let err = execute(
+                &mut chain,
+                &intent,
+                &policy(),
+                &KillSwitch::new(),
+                0,
+                1_500,
+                false,
+                3,
+                0,
+            )
+            .expect_err(&format!("{label} harus ditolak"));
+            assert!(
+                matches!(&err, LiveError::Rejected(reasons) if reasons.contains(&expected)),
+                "{label}: harus {expected:?}, dapat {err:?}"
+            );
+            assert_eq!(chain.sign_calls, 0, "{label}: tidak boleh sign");
+            assert!(chain.sent.is_empty(), "{label}: tidak boleh send");
+        }
+    }
+
+    #[test]
+    fn execute_with_ledger_rejects_invalid_intent_before_planned() {
+        for (i, (label, intent, expected)) in invalid_intent_cases().into_iter().enumerate() {
+            let path = temp_ledger(&format!("invalid-{i}"));
+            let mut chain = FakeChain::new();
+            let err = execute_with_ledger(
+                &mut chain,
+                &intent,
+                &policy(),
+                &KillSwitch::new(),
+                0,
+                1_500,
+                false,
+                3,
+                0,
+                &path,
+            )
+            .expect_err(&format!("{label} harus ditolak"));
+            assert!(
+                matches!(&err, LiveError::Rejected(reasons) if reasons.contains(&expected)),
+                "{label}: harus {expected:?}, dapat {err:?}"
+            );
+            assert_eq!(chain.sign_calls, 0, "{label}: tidak boleh sign");
+            assert!(chain.sent.is_empty(), "{label}: tidak boleh send");
+            if std::path::Path::new(&path).exists() {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                assert!(
+                    !text.contains("\"kind\":\"planned\""),
+                    "{label}: ledger tidak boleh punya planned: {text}"
+                );
+            }
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     #[test]
@@ -891,6 +1311,37 @@ mod tests {
     }
 
     #[test]
+    fn competing_planned_injected_before_append_aborts_before_sign() {
+        let path_s = temp_ledger("toctou");
+        let _ = std::fs::remove_file(&path_s);
+        let intent = intent_fixture();
+        let key = idempotency_key(&intent);
+        let competitor = format!(
+            "{{\"kind\":\"planned\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\"}}",
+            intent.id, key
+        );
+        let mut chain = FakeChain::new();
+        chain.inject_on_nonce = Some((path_s.clone(), competitor));
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            1,
+            0,
+            &path_s,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LiveError::Bridge(_)), "{err:?}");
+        assert_eq!(chain.sign_calls, 0);
+        assert!(chain.sent.is_empty());
+        let _ = std::fs::remove_file(&path_s);
+    }
+
+    #[test]
     fn execute_with_ledger_dry_run_logs_planned_without_side_effect() {
         let dir = std::env::temp_dir().join(format!("flh-ledger-exec-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -968,5 +1419,216 @@ mod tests {
         assert!(lines[0].contains("\"kind\":\"planned\""));
         assert!(lines[1].contains("\"kind\":\"submitted\""));
         assert!(lines[1].contains("\"tx_hash\""));
+        assert!(lines[1].contains("\"pnl_unknown\":true"));
+    }
+
+    #[test]
+    fn execute_with_ledger_rejects_chain_mismatch() {
+        let dir = std::env::temp_dir().join(format!("flh-ledger-chain-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!(
+            "chain-{}.jsonl",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let path_s = path.to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        let mut chain = FakeChain::new();
+        chain.chain_id = 1; // != fixture 11155111
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path_s,
+        )
+        .expect_err("chain mismatch harus ditolak");
+        assert!(matches!(
+            err,
+            LiveError::Rejected(reasons) if reasons.contains(&Reject::ChainMismatch)
+        ));
+        assert!(chain.sent.is_empty());
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            !text.contains("\"kind\":\"planned\""),
+            "tidak boleh side effect"
+        );
+    }
+
+    #[test]
+    fn execute_with_ledger_refuses_resend_after_submit() {
+        let dir = std::env::temp_dir().join(format!("flh-ledger-exec-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!(
+            "resend-{}.jsonl",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let path_s = path.to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        let intent = intent_fixture();
+        let mut chain = FakeChain::new();
+        execute_with_ledger(
+            &mut chain,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path_s,
+        )
+        .expect("submit pertama");
+        assert_eq!(chain.sign_calls, 1);
+        assert_eq!(chain.sent.len(), 1);
+
+        // Jalankan ulang intent yang sama: harus ditolak, tanpa side effect baru.
+        let mut again = FakeChain::new();
+        let err = execute_with_ledger(
+            &mut again,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path_s,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, LiveError::Bridge(_)),
+            "harus Rejected, dapat: {err:?}"
+        );
+        assert_eq!(again.sign_calls, 0);
+        assert!(again.sent.is_empty());
+
+        let text = std::fs::read_to_string(&path).expect("read ledger");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "tidak boleh ada planned/submitted kedua");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.contains("\"kind\":\"planned\""))
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn execute_with_ledger_refuses_pending_resend_after_crash() {
+        let path = temp_ledger("pending-resend");
+        let intent = intent_fixture();
+        // Simulasi crash setelah `planned` sebelum `submitted`.
+        append_ledger(
+            &path,
+            &format!(
+                "{{\"kind\":\"planned\",\"intent_id\":\"{}\",\"idempotency_key\":\"{}\"}}",
+                json_escape(&intent.id),
+                idempotency_key(&intent)
+            ),
+        )
+        .expect("append planned");
+
+        let mut chain = FakeChain::new();
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent,
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            3,
+            0,
+            &path,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, LiveError::Bridge(_)),
+            "harus Rejected, dapat: {err:?}"
+        );
+        assert_eq!(chain.sign_calls, 0);
+        assert!(chain.sent.is_empty());
+
+        let text = std::fs::read_to_string(&path).expect("read ledger");
+        assert_eq!(text.lines().count(), 1, "tidak boleh ada planned kedua");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn execute_with_ledger_rejects_empty_signer_before_side_effect() {
+        let path = temp_ledger("empty-signer");
+        let mut chain = FakeChain::new();
+        chain.address.clear();
+        let err = execute_with_ledger(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            false,
+            1,
+            0,
+            &path,
+        )
+        .expect_err("signer kosong harus ditolak fail-closed");
+        assert!(
+            matches!(err, LiveError::Bridge(_)),
+            "harus Bridge error, dapat: {err:?}"
+        );
+        assert_eq!(chain.sign_calls, 0);
+        assert!(chain.sent.is_empty());
+        if std::path::Path::new(&path).exists() {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                !text.contains("\"kind\":\"planned\""),
+                "tidak boleh planned"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn execute_with_ledger_records_signer_in_planned() {
+        let path = temp_ledger("signer-planned");
+        let mut chain = FakeChain::new();
+        let out = execute_with_ledger(
+            &mut chain,
+            &intent_fixture(),
+            &policy(),
+            &KillSwitch::new(),
+            0,
+            1_500,
+            true,
+            1,
+            0,
+            &path,
+        )
+        .expect("dry-run harus sukses");
+        assert!(matches!(out, Outcome::Planned { .. }));
+        let text = std::fs::read_to_string(&path).expect("read ledger");
+        assert!(text.contains("\"kind\":\"planned\""));
+        assert!(
+            text.contains("0x1111111111111111111111111111111111111111"),
+            "signer harus dicatat di planned: {text}"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }

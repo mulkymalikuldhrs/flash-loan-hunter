@@ -12,7 +12,7 @@
 
 ## 0. Replan v1.3 delta (2026-12-13)
 
-- P0.2 remote sync dipromotkan ke gate; README canonical (relative links, gated prototype, 292/22); branch policy `feat/live-trading`.
+- P0.2 remote sync dipromotkan ke gate; README canonical (relative links, gated prototype, 319/22); branch policy `feat/live-trading`.
 - P0.1 decisions blocking sebelum code; P0.3 docs canonicalization; P0.4 T0.7/CI assertion.
 - P1.2 menggabung `T1.2`+`T2.2`; `T2.3`→P1.9; `T2.4`→P1.7; `T2.5`→P1.8; `T4.1` dipecah minimal (P2.7) vs full (P3.1).
 - P1 sebelum P2; P2.5 paper/fixture, P2.6 testnet; P3 shipping candidate; P4 mainnet/expansion.
@@ -25,11 +25,11 @@
 
 FLH adalah prototype Rust/Node untuk menemukan, mensimulasikan, dan (kepada) mengeksekusi operasi atomik flash-loan/arbitrage/liquidasi pada EVM dan Solana. Saat ini:
 
-- Build/test bersih: `cargo build --offline --locked` OK; `cargo test --offline --locked` **280 pass / 0 failed** dev dan release; clippy `-D warnings` bersih; `cargo fmt --check` bersih; executor default exit 2 (disabled-by-default). 22 package (20 crate + 2 apps). [VERIFIED di clone Desktop]
+- Build/test bersih: `cargo build --offline --locked` OK; `cargo test --offline --locked` **353 pass / 0 failed** dev dan release; clippy `-D warnings` bersih; `cargo fmt --check` bersih; executor default exit 2 (disabled-by-default). 22 package (20 crate + 2 apps). [VERIFIED di clone Desktop]
 - Jalur live/PLAN ada di `crates/live` + `tools/flh-bridge`, tetapi **belum ada signing/broadcast on-chain** dan belum ready untuk live. Default tetap fail-closed. [VERIFIED kode/test]
-- Audit menemukan H-01..H-06 dan M-01..M-12. H-01 kill switch start-only — **FIXED 2026-12-13** (`CR-FLH-20261213-03`): runtime re-read, fail-closed reload, 2 unit test, dynamic plan→stop; H-02 loss/reconciliation inkomplet; H-03 idempotency tidak terhubung; H-04 intent tidak divalidasi ulang/slippage/ABI; H-05 bridge tanpa allowlist/signer binding/chain ID; H-06 docs/claim drift. M-01 quoting path ber-spasi — **closed 2026-12-13** (`CR-FLH-20261213-02`, bridge 5/5); M-12 exit code tidak mencerminkan reject/error. [VERIFIED static + sebagian dynamic]
+- Audit menemukan H-01..H-06 dan M-01..M-12. H-01 kill switch start-only — **FIXED 2026-12-13** (`CR-FLH-20261213-03`): runtime re-read, fail-closed reload, 2 unit test, dynamic plan→stop; H-02 loss/reconciliation inkomplet (runner no-receipt konservatif +1 test; success-but-loss butuh PnL reconciliation; persistensi `loss_today` open); H-03 dedup in-proses terhubung (runner `GuardedBridge` + `IdempotencyGuard`, +1 test); executor `execute_with_ledger` menolak replan/resend via `resume_action`; restart lewat ledger; H-04 intent tidak divalidasi ulang/slippage/ABI; H-05 chain ID binding + empty-signer fail-closed + signer di planned sudah; allowlist endpoint belum; pinning signer address wajib di preflight (`live.signer_address`) + bridge enforce, butuh owner mengisi alamat publik; H-06 docs/claim drift. M-01 quoting path ber-spasi — **closed 2026-12-13** (`CR-FLH-20261213-02`, bridge 5/5); M-12 exit code tidak mencerminkan reject/error. [VERIFIED static + sebagian dynamic]
 - Riset protocol/economics dan security/threat model selesai. Mekanisme flash loan umumnya atomic borrow→operate→repay/revert; principal bisa nol, tetapi gas/fee/infra/key/MEV tidak nol. EOA bisa memulai, tetapi logika callback biasanya butuh receiver contract/program. Profit 2026 di blue-chip dua-pool sangat kompetitif; builder/validator sering mengambil sebagian besar profit kasar. [SECONDARY/INFERENCE]
-- Dokumen lama 207/21 dan 232/21 hanya historis/skeleton; active docs sekarang **292/22**. Historical release tetap memakai angkanya dengan catatan rekonsiliasi; bukan bukti kemajuan live.
+- Dokumen lama 207/21 dan 232/21 hanya historis/skeleton; active docs sekarang **353/22**. Historical release tetap memakai angkanya dengan catatan rekonsiliasi; bukan bukti kemajuan live.
 
 **Kesimpulan:** FLH layak dilanjutkan ke foundation/safety dan pilot read-only/simulasi, tetapi **belum shipping candidate** dan **belum profit-ready**. “Siap mencari profit” bukan “jaminan profit”; yang harus dibangun adalah pengukuran edge bersih, akuntansi/loss yang benar, state/idempotency/reconciliation, kill switch, verification, e2e, review, dan pilot testnet terkontrol.
 
@@ -94,22 +94,22 @@ FLH adalah prototype Rust/Node untuk menemukan, mensimulasikan, dan (kepada) men
 | `crates/adapter-solend` | Solend legacy | 9; inactive | T3.4/tidak dipakai | Dokumen usang/deprecated; fresh audit |
 | `crates/simulator` | simulasi/accounting + fixture | skeleton verified 15 | T1.5/T3.3 | Bukan runtime EVM/Solana; label model |
 | `crates/strategy` | discovery/route deterministik | skeleton verified 10 | T3.1/T3.4 | Satu strategi; registry |
-| `crates/risk-policy` | allowlist/limits/net-profit/kill state | skeleton verified 23 | T1.3/T1.5/T2.3 | Fail-closed; wiring loss budget |
+| `crates/risk-policy` | allowlist/limits/net-profit/kill state | skeleton verified 30; drawdown port QNA, `policy.max_drawdown_bps` editable (contoh 1000) | T1.3/T1.5/T2.3 | Fail-closed; wiring loss budget |
 | `crates/signing-interface` | abstraksi signing; no key | skeleton verified 11 | T1.4/T2.4 | Signer terpisah/policy-limited |
-| `crates/broadcaster` | RPC/relay adapter + IdempotencyGuard | skeleton verified 8; guard belum dihubungkan | T2.2/T2.4 | H-03; allowlist/chain/signer |
-| `crates/reconciliation` | receipt/final status/PnL | skeleton verified 8; belum dihubungkan | T2.3 | H-02; unknown/reorg |
-| `crates/ai-advisory` | AI read-only/profile/SSRF | skeleton verified 20 | T5.2 | No key/shell/submit; policy automatic dilarang |
-| `crates/telemetry` | metrics/traces/redacted logs | skeleton verified 7 | T1.4 | Alert/exit code/redaction |
-| `crates/live` | live PLAN/bridge/JSONL/RLP/Keccak | skeleton verified 38 | T1.1-T2.5 | H-01..H-05; dry-run/PLAN |
+| `crates/broadcaster` | RPC/relay adapter + IdempotencyGuard | skeleton verified 8; guard wired di runner via GuardedBridge (in-proses); restart ledger | T2.2/T2.4 | H-03; allowlist/chain/signer |
+| `crates/reconciliation` | receipt/final status/PnL | skeleton verified 14; belum dihubungkan | T2.3 | H-02; unknown/reorg |
+| `crates/ai-advisory` | AI read-only/profile/SSRF | skeleton verified 24 | T5.2 | No key/shell/submit; policy automatic dilarang |
+| `crates/telemetry` | metrics/traces/redacted logs | skeleton verified 8 | T1.4 | Alert/exit code/redaction |
+| `crates/live` | live PLAN/bridge/JSONL/RLP/Keccak | skeleton verified 79 | T1.1-T2.5 | H-01..H-05; dry-run/PLAN |
 | `apps/scanner` | read-only scanner; default reject-all | skeleton verified 4 | T3.1/T3.3 | No live send |
-| `apps/executor` | skeleton verified 29; disabled default | T1.1-T2.5 | H-01 closed; H-02..H-04; default exit 2 |
+| `apps/executor` | skeleton verified 49; disabled default | T1.1-T2.5 | H-01 closed; H-02..H-04; default exit 2 |
 | `tools/flh-bridge` | RPC/signer bridge; JSON-lines; whitelist/https | 5/5 test (M-01 closed) | T2.4/T2.5 | Allowlist/chain/signer binding; quoting |
 | state/persistence (baru) | state machine/JSONL/snapshot/recovery | belum ada | T1.1/T1.2 | Pending sebelum side effect; no blind resend |
 | ledger/monitoring (existing/ baru) | JSONL/fsync/escaping/exit/alert | sebagian | T1.4/T2.3/T4.2 | fsync/escaping/permission/retensi |
 | signer (eksternal) | key-holding/policy-limited | belum ada/owner-gated | T0.3/T2.4 | KMS/HSM/remote; no key in repo |
 | docs/plans/evidence/runbooks | plan/ADR/change/runbook/release/baseline | ada/partial | T0.7/T4.2/T4.3 | Dokumentasi ulang; no stale 207/232/21 |
 
-Catatan: 20 crate + 2 apps = 22 package. Test counts per package saat ini: domain 22, registry 9, ingestion 7, evm 3, solana 3, adapter-aave 10, balancer 9, uniswap-v2 9, uniswap-v3 9, kamino 9, solend 9, simulator 15, strategy 10, risk-policy 23, signing-interface 11, broadcaster 8, reconciliation 8, ai-advisory 20, telemetry 7, live 53, scanner 4, executor 34 = 292.
+Catatan: 20 crate + 2 apps = 22 package. Test counts per package saat ini: domain 22, registry 9, ingestion 8, evm 3, solana 3, adapter-aave 10, balancer 9, uniswap-v2 9, uniswap-v3 9, kamino 9, solend 9, simulator 15, strategy 11, risk-policy 30, signing-interface 11, broadcaster 8, reconciliation 14, ai-advisory 24, telemetry 8, live 79, scanner 4, executor 49 = 353.
 
 ---
 
@@ -146,8 +146,8 @@ Urutan wajib: Fase 0 → 1 → 2 → 3 → 4 → shipping candidate. Mainnet ter
 - **T2.1 Intent re-verification.** Files: `live.rs`, `guard.rs`, `config.rs`, maybe new verifier crate, tests. Verify registry/chain/token/decimals/selector/recipient/slippage/expiry/fee/unknown version; reject tampered/unknown/stale/expired/slippage>max/native-asset mismatch; update preflight. Acceptance: tampered intent rejected; live6 still REJECT with reason; preflight rejects bad config; no implicit default. Effort L.
 - **T2.2 State-before-send + idempotency/duplicate.** Files: `live.rs`, `runner.rs`, `broadcaster/src/lib.rs`, tests. Persist raw/tx hash before send; remote hash after send; no blind resend; wire IdempotencyGuard/reconciliation; tests crash-after-send/restart/timeout/hash mismatch. Acceptance: no duplicate without evidence; no false success; pending reconciled/alert. Effort L.
 - **T2.3 Reconciliation/PnL/loss budget/exit code.** Files: `runner.rs`, `reconciliation/src/lib.rs`, `guard.rs`, tests. Loss includes gas/unknown/successful-but-loss/revert/NoReceipt; wire DailyLossBudget; rollover; conservative accounting; exit/metrics/alert. Tests success-but-loss, revert, timeout, restart, rollover, overflow/decimals. Acceptance: loss/PnL tests pass; pending closed or pending with alert; exit code reflects; no fake profit. Effort L.
-- **T2.4 Bridge hardening: allowlist, chain, signer binding, quoting.** Files: `bridge.mjs`, `bridge.test.mjs`, executor runner/config, tests/e2e. Endpoint allowlist/ID (not free URL); `eth_chainId` match; signer address binding (recover pubkey or signer returns address); method whitelist; quoting for paths with spaces; no secret in logs. Acceptance: bridge 4/4 including spaced-path case in CI; e2e mismatch rejects; no arbitrary URL. Effort M.
-- **T2.5 E2E harness matrix + CI.** Files: fake RPC/e2e, executor tests, `.gitlab-ci.yml`. Matrix: success/revert/timeout/hash mismatch/NoReceipt/restart pending/duplicate/kill while running/signer-chain mismatch/malformed/RPC outage/reorg/replacement. Assertions state/ledger/exit/metrics; CI jobs unit/clippy/fmt/release/bridge/e2e/artifact/secret/dependency; clean checkout; current 292/22 (baseline 270/22; H-01 + T1.1 journal) and new tests pass. Acceptance: matrix passes; CI clean; e2e 3 clean consecutive runs with no misleading retries; flake budget documented; count increases with new tests. Effort L.
+- **T2.4 Bridge hardening: allowlist, chain, signer binding, quoting.** Files: `bridge.mjs`, `bridge.test.mjs`, executor runner/config, tests/e2e. Endpoint allowlist/ID (not free URL); `eth_chainId` match; signer address binding (recover pubkey or signer returns address); method whitelist; quoting for paths with spaces; no secret in logs. Acceptance: bridge 5/5 including spaced-path case in CI; e2e mismatch rejects; no arbitrary URL. Effort M.
+- **T2.5 E2E harness matrix + CI.** Files: fake RPC/e2e, executor tests, `.gitlab-ci.yml`. Matrix: success/revert/timeout/hash mismatch/NoReceipt/restart pending/duplicate/kill while running/signer-chain mismatch/malformed/RPC outage/reorg/replacement. Assertions state/ledger/exit/metrics; CI jobs unit/clippy/fmt/release/bridge/e2e/artifact/secret/dependency; clean checkout; current 353/22 (baseline 270/22; H-01 + T1.1 journal) and new tests pass. Acceptance: matrix passes; CI clean; e2e 3 clean consecutive runs with no misleading retries; flake budget documented; count increases with new tests. Effort L.
 
 **Acceptance Fase 2:** H-01..H-05 retest green; e2e 100%; state/ledger reconciliation no unexplained duplicate/loss; exit/metrics correct; CI clean. **Exit:** Fase 3 may start; no `FLH_DRY_RUN=0`/live sign/submit yet.
 
@@ -247,7 +247,7 @@ Sequencing: WP0 before code; WP-A (read-only/fixture) parallel with WP-D.. after
 
 **H-01 (HIGH):** kill switch read once in `main`; `runner` checks in-memory `KillSwitch`; mid-run engage does not stop. **FIXED 2026-12-13** (`CR-FLH-20261213-03`): runtime re-read + fail-closed reload + 2 unit test + dynamic plan→stop. Residual: poll latency and file-based control. Fix WP-E/T1.3; test engage-while-running; missing/unknown → engaged; latency documented; process-kill fallback.
 **H-02 (HIGH):** loss/PnL memory-only; only `!success` adds cost; generic error `see-stderr/0`; `DailyLossBudget`/reconciliation unused; successful-but-loss not counted; restart resets; `NoReceipt` hash lost. Static/partial dynamic. Fix WP-D/F/G/T1.1/T1.2/T2.2/T2.3; pending before side effect; remote hash after send; reconcile by hash/nonce; loss includes gas/unknown/successful-but-negative; exit/metrics.
-**H-03 (HIGH):** `IdempotencyGuard` unwired; restart replans same intent; two `planned` lines. Fix WP-D/F/T1.2/T2.2; journal pending; key hash+intent; no blind resend; crash matrix.
+**H-03 (HIGH, partial):** `IdempotencyGuard` wired di runner via `GuardedBridge` (dedup in-proses); restart/replan dicek ledger `resume_action` (two `planned` lines dicek). Fix WP-D/F/T1.2/T2.2; journal pending; key hash+intent; no blind resend; crash matrix.
 **H-04 (HIGH):** `decide` numeric-only; no registry/chain/receiver/selector/token/route/decimals/slippage; hardcoded 2-arg ABI; preflight 14/14 `:6` while live rejects; `:18` plans. Fix WP-C/T1.5/T2.1; typed amounts; per-venue encoding; intent-aware preflight; tamper/decimals/slippage tests.
 **H-05 (HIGH):** bridge no allowlist/signer binding/chain ID; `SIGNER_ADDRESS` only returned; preflight booleans. Fix WP-H/T2.4; allowlist/ID; `eth_chainId`; signer address binding; quoting; mismatch tests.
 **H-06 (HIGH for credibility):** README/CHANGELOG/EVIDENCE/CI drift; missing links; `main.rs` says live outside repo. Fix WP-J/L/T0.7/T4.2; CI manifest; generate docs; remove 207/232/21; links/ADR/re-audit.
@@ -282,7 +282,7 @@ Sequencing: WP0 before code; WP-A (read-only/fixture) parallel with WP-D.. after
 **Residual risk:** always exists; document owner/mitigation/expiry; never claim “fully safe”. Mainnet risk is much higher; separate gate.
 
 **Definition of Done (pilot):**
-1. P0: H-01..H-06 closed with failing-then-passing tests; M-01 closed; M-12 accepted/pending; M-02..M-04/M-08..M-12 first pass with task/test/evidence; M-05..M-07 tracked unless exploitable; no new warnings; 280 current (270 baseline; H-01 + T1.1 journal) pass.
+1. P0: H-01..H-06 closed with failing-then-passing tests; M-01 closed; M-12 accepted/pending; M-02..M-04/M-08..M-12 first pass with task/test/evidence; M-05..M-07 tracked unless exploitable; no new warnings; 353 current (270 baseline; H-01 + T1.1 journal) pass.
 2. P1: T3.5a paper/fixture reproducible; no funding/no tx/no signing/submit; P1 exit evidence; no live/profit claim.
 3. P2: T3.5b testnet execution only with P0 + e2e + security minimal + owner approval; minimal one success + failure drill; state/recovery/idempotency/reconciliation/loss verified; no duplicate/false success; kill fail-closed; exit/metrics correct.
 4. P2 go/no-go documented; no live/mainnet. P3 production/mainnet only with full adversarial/independent audit/re-audit/docs/mainnet readiness and owner/risk approval.
@@ -298,13 +298,15 @@ Sequencing: WP0 before code; WP-A (read-only/fixture) parallel with WP-D.. after
 **Source of truth:** blueprint v0.4 for design/policy; this master plan for work/phases/gates; code/tests/CI for facts. Do not let docs compete; each references version/commit. Provenance note: `993903aa…` is the **Git blob sha256 (LF)** for `docs/blueprint/FLASH-LOAN-HUNTER-BLUEPRINT.md`; the worktree hash is `965276b2…` because CRLF/`core.autocrlf` changes bytes. Use `git show HEAD:<path> | sha256sum` or normalize CRLF; do not compare raw worktree hash to the Git blob without noting EOL.
 
 **Files to update in repo (documentation only; no commit/push):**
-1. `README.md`: status → gated prototype, not live/production; 292/22; add `crates/live`; update package table (executor 34, broadcaster 8, live 53, adapter-aave 10); structure tree 20 crate + 2 apps; replace missing `WORK-PLAN.md`/`RELEASE-TEMPLATE.md`/`RELEASE-0.1.0.md` links with actual docs or pointers; add links to audit report and master plan; keep remediation/research internal note; remove “skeleton/not live” overclaim where a gated path exists, but keep “not production/live/no audit”.
-2. `CHANGELOG.md`: add `Unreleased — 2026-12-13` documentation reconciliation (292/22; baseline 270/22; H-01 closed; master plan; code changes T1.2 ledger/reconcile/idempotency/recovery decision/duplicate-reorg/resume action). Keep historical 0.1.0/0.2.0 entries; do not rewrite history.
-3. `docs/EVIDENCE.md`: update §1 table: kill switch “runtime re-read (H-01 fixed)”, DailyLossBudget “defined/unwired”, slippage “defined/not called in decide”, IdempotencyGuard “available but unwired”; update §5 evidence to 292/22 and add 2026-12-13 baseline/bridge/H findings; append §12 “Master plan / shipping readiness / profit readiness” linking this document. Keep historical release 0.1.0/Work Plan verbatim sections but label them historical.
+
+**Catatan:** daftar ini mencatat doc pass 2026-12-13; status sekarang 353/22 (live 79) setelah H-04. Angka 311/61 pada daftar doc pass itu adalah kondisi saat itu.
+1. `README.md`: status → gated prototype, not live/production; 311/22; add `crates/live`; update package table (executor 40, broadcaster 8, live 61, adapter-aave 10); structure tree 20 crate + 2 apps; replace missing `WORK-PLAN.md`/`RELEASE-TEMPLATE.md`/`RELEASE-0.1.0.md` links with actual docs or pointers; add links to audit report and master plan; keep remediation/research internal note; remove “skeleton/not live” overclaim where a gated path exists, but keep “not production/live/no audit”.
+2. `CHANGELOG.md`: add `Unreleased — 2026-12-13` documentation reconciliation (311/22; baseline 270/22; H-01 closed; master plan; code changes T1.2 ledger/reconcile/idempotency/recovery decision/duplicate-reorg/resume action). Keep historical 0.1.0/0.2.0 entries; do not rewrite history.
+3. `docs/EVIDENCE.md`: update §1 table: kill switch “runtime re-read (H-01 fixed)”, DailyLossBudget “defined/unwired”, slippage “defined/not called in decide”, IdempotencyGuard “wired in runner via GuardedBridge (in-proses); restart ledger”; update §5 evidence to 311/22 and add 2026-12-13 baseline/bridge/H findings; append §12 “Master plan / shipping readiness / profit readiness” linking this document. Keep historical release 0.1.0/Work Plan verbatim sections but label them historical.
 4. `docs/plans/FLH-100-MASTER-PLAN.md`: copy of this master plan (single source for the working copy).
 5. `docs/evidence/WORK-PLAN.md`: index/consolidated work plan; link master plan §5 and EVIDENCE §2 for legacy 21-task history; include current T0-T6 map and WP summary.
 6. `docs/evidence/RELEASE-TEMPLATE.md`: standalone release manifest template (same fields as EVIDENCE §4; all TBD; no secrets; incomplete = not a release).
-7. `docs/evidence/RELEASE-0.1.0.md`: historical v0.1.0 manifest (207/21, skeleton, no live) plus a “post-tag documentation reconciliation 2026-12-13” note (292/22 current; 270/22 baseline; no code changes).
+7. `docs/evidence/RELEASE-0.1.0.md`: historical v0.1.0 manifest (207/21, skeleton, no live) plus a “post-tag documentation reconciliation 2026-12-13” note (311/22 current; 270/22 baseline; no code changes).
 8. `docs/evidence/BASELINE-2026-12-13.md`: baseline report (commands/exit/counts/toolchain/bridge 5/5 current / 3/4 pre-fix, H findings/limitations; M-01 fix in change record).
 9. `docs/runbooks/`: pause/kill, restart/recovery, duplicate/timeout/NoReceipt, rollback, incident, secret rotation, monitoring; operator dry run.
 10. `docs/decisions/ADR-013-live-execution.md` and `ADR-014-pilot-scope.md` (after owner approval): scope, signer, fee payer, receiver, limits, exit criteria, mainnet exclusion.
@@ -323,7 +325,7 @@ Sequencing: WP0 before code; WP-A (read-only/fixture) parallel with WP-D.. after
 
 **Shipping checklist:**
 - [ ] `cargo build --release --offline --locked` passes; clean checkout build/test/clippy/fmt pass.
-- [ ] Full unit/integration/e2e matrix passes; 292/22 current (270/22 baseline) plus new tests; no warnings/failures/flaky.
+- [ ] Full unit/integration/e2e matrix passes; 353/22 current (270/22 baseline) plus new tests; no warnings/failures/flaky.
 - [ ] H-01..H-06 retested green (or accepted waiver with owner/compensating controls); M-01 closed; M-12 accepted/pending.
 - [ ] State/recovery/idempotency/reconciliation/loss verified; no unexplained duplicate/loss; kill fail-closed; exit/metrics correct.
 - [ ] Intent re-verification/bridge allowlist/chain/signer binding/quoting verified; e2e negative tests pass.
@@ -353,7 +355,7 @@ Sequencing: WP0 before code; WP-A (read-only/fixture) parallel with WP-D.. after
 | Liquidity/impact | Size fits liquidity/price impact; no stale/partial assumptions | NO-GO (not proven) | Fork/testnet depth/route checks; size limits |
 | State/reconciliation | Pending before side effect; no duplicate/loss; unknown reconciled; restart safe | NO-GO (H-02/H-03) | Crash/restart/timeout/NoReceipt tests; ledger audit |
 | Kill/risk | Reactive kill; loss budget including gas/unknown; limits/slippage/gas; no bypass | NO-GO (H-01/H-04) | Engage-while-running; loss tests; negative tests |
-| Policy/intent/bridge | Registry/chain/token/decimals/slippage/recipient/selector; allowlist/chain/signer binding; quoting | NO-GO (H-04/H-05) | Tamper/negative tests; e2e; bridge 4/4 |
+| Policy/intent/bridge | Registry/chain/token/decimals/slippage/recipient/selector; allowlist/chain/signer binding; quoting | NO-GO (H-04/H-05) | Tamper/negative tests; e2e; bridge 5/5 |
 | Security/audit | Adversarial/invariant/fuzz; independent review; no Critical/High unresolved; secrets clean | NO-GO (not done) | Security review; supply-chain/secret scan; re-audit |
 | Ops/runbooks | Monitoring/alert/exit codes/runbooks/rollback/incident/on-call | NO-GO (not done) | Drills; operator dry run; incident test |
 | Testnet actuals | Small-fund run with actual costs/results; drills; residual risk accepted | NO-GO (not done) | Testnet pilot; reconcile actuals; go/no-go |
@@ -401,7 +403,7 @@ Sequencing: WP0 before code; WP-A (read-only/fixture) parallel with WP-D.. after
 
 ### 12.1 T0.6 review log (`deleg_fe803743`, 2026-12-13)
 
-Review target: parent plan `2026-12-13_033500-flh-100-percent-realization-plan.md` v1.1 (556 lines), plus research reports and repo baseline. No code edits/execution by critic. This master plan v1.2 consolidates/fixes the findings. Severity: Critical/High/Medium/Low.
+Review target: parent plan `2026-12-13_035300-flh-100-percent-realization-plan.md` v1.1 (556 lines), plus research reports and repo baseline. No code edits/execution by critic. This master plan v1.2 consolidates/fixes the findings. Severity: Critical/High/Medium/Low.
 
 | # | Severity | Finding / evidence | Impact | Fix / status |
 |---|---|---|---|---|

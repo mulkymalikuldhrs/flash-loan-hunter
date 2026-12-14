@@ -10,11 +10,19 @@
 
 ## Status — pernyataan jujur
 
-> **Status: prototip gated / prototype — BUKAN live, BUKAN produksi, BUKAN audited.** Build offline terverifikasi 2026-12-13: **292 test / 22 package**, clippy/fmt bersih, executor default exit 2. Jalur live/PLAN ada di `crates/live` + `tools/flh-bridge`, tetapi signing/broadcast on-chain **tidak ada**; executor tetap disabled-by-default dan fail-closed. H-01 closed (runtime re-read); H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **belum**. [VERIFIED di clone Desktop]
+> **Status: prototip gated / prototype — BUKAN live, BUKAN produksi, BUKAN audited.** Build offline terverifikasi 2026-12-14: **353 test / 22 package**, clippy/fmt bersih, executor default exit 2. Jalur live/PLAN ada di `crates/live` + `tools/flh-bridge`, tetapi signing/broadcast on-chain **tidak ada**; executor tetap disabled-by-default dan fail-closed. H-01 closed (runtime re-read); H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **belum**. [VERIFIED di clone Desktop]
 
-- Build: `cargo build --offline --locked` OK; `cargo test --offline --locked` **292 passed / 0 failed** dev dan release; clippy `-D warnings` bersih; `cargo fmt --check` bersih; **0 dependency eksternal**; **22 package (20 crate + 2 apps)**. [VERIFIED 2026-12-13]
+- Build: `cargo build --offline --locked` OK; `cargo test --offline --locked` **353 passed / 0 failed** dev dan release; clippy `-D warnings` bersih; `cargo fmt --check` bersih; **0 dependency eksternal**; **22 package (20 crate + 2 apps)**. [VERIFIED 2026-12-14]
 - Yang TIDAK diklaim: tidak ada verifikasi on-chain, tidak ada endpoint live, tidak ada uji protokol nyata, tidak ada audit, tidak ada jaminan profit. Live sign/broadcast tidak ada; default reject-all/disabled.
-- Dokumen lama 207/21 dan 232/21 adalah historis/skeleton; actual sekarang **292/22**.
+- Dokumen lama 207/21 dan 232/21 adalah historis/skeleton; actual sekarang **353/22** (319 + 1 test recover missing ledger + 7 test drawdown port QNA + 1 test config max_drawdown + 1 test dry-run default + 1 test zero-address intent + 5 test reconciliation spec).
+
+## Tahap sekarang (2026-12-14)
+
+- Fase: H-04 partial. Slice decimals/amount dan identitas/timing/limit sudah di `parse_intent`/`decide`; 353/22, live 79; port `DrawdownMonitor` QNA di risk-policy (belum di-wire ke gate; `policy.max_drawdown_bps` bisa diedit di config, contoh 1000 bps) + 2 fix first-run paper; full dev/release green, fmt/clippy/diff check clean.
+- Open: H-04 full (registry/venue, chain binding/receiver/selector/token/route, ABI per-venue, slippage, preflight/live parity, multi-route); H-02 data/PnL aset; shipping/profit NO-GO.
+- Integration/e2e rejection coverage sudah ditambah (2 test). Next: registry slice setelah keputusan owner (registry/oracle source, slippage policy, single vs multi-route).
+- Verifikasi: `cargo test` 353/0 dev/release; live 79/0; risk-policy 30/0; executor 49/0; clippy/fmt/diff check clean. No commit/push; working tree dirty.
+- Dokumen: CHANGELOG.md, docs/EVIDENCE.md, docs/plans/FLH-100-MASTER-PLAN.md, docs/evidence/H04-INTENT-VALIDATION-SPEC.md.
 
 ## Deskripsi
 
@@ -49,7 +57,7 @@ Sumber interaktif: [docs/diagrams/flow-diagram.html](docs/diagrams/flow-diagram.
 
 ## Struktur repositori (target)
 
-Struktur target mengikuti blueprint §6.4 — **seluruh 21 paket sudah ada di disk dan terverifikasi build** (gerbang penuh 2026-11-22, lihat Status implementasi).
+Struktur target mengikuti blueprint §6.4 — **seluruh 22 paket sudah ada di disk dan terverifikasi build** (gerbang penuh 2026-11-22, lihat Status implementasi).
 
 ```text
 flash-loan-hunter/
@@ -77,10 +85,10 @@ flash-loan-hunter/
 │   ├── reconciliation/
 │   ├── ai-advisory/
 │   ├── telemetry/
-│   └── live/                     # gated live/PLAN; 38 tests
+│   └── live/                     # gated live/PLAN; 79 tests
 ├── apps/
 │   ├── scanner/                  # read-only; default reject-all
-│   └── executor/                 # disabled by default; 27 tests
+│   └── executor/                 # disabled by default; 49 tests
 ├── tools/
 │   └── flh-bridge/               # RPC/signer bridge; 5/5 tests (M-01 closed)
 └── docs/
@@ -95,13 +103,13 @@ flash-loan-hunter/
 
 ## Status implementasi
 
-Status per 2026-12-13: **prototype gated terverifikasi** — `cargo build/test/clippy/fmt --offline` lulus penuh (280 tests, 0 failed, 0 external dependency, 22 package). Status ini = fixture/offline/build gate; BUKAN verifikasi protokol/on-chain, audit, atau live (itu butuh ADR + bukti deployment + penutupan H-02..H-06). H-01 closed; M-01 closed.
+Status per 2026-12-14: **prototype gated terverifikasi** — `cargo build/test/clippy/fmt --offline` lulus penuh (353 tests, 0 failed, 0 external dependency, 22 package). Status ini = fixture/offline/build gate; BUKAN verifikasi protokol/on-chain, audit, atau live (itu butuh ADR + bukti deployment + penutupan H-02..H-06). H-01 closed; M-01 closed.
 
-| Komponen | Status (2026-12-13) |
+| Komponen | Status (2026-12-14) |
 |---|---|
 | crates/domain | verified — 22 tests |
 | crates/registry | verified — 9 tests |
-| crates/ingestion | verified — 7 tests; fixture/replay offline only |
+| crates/ingestion | verified — 8 tests; fixture/replay offline only + consensus multi-sumber |
 | crates/evm-engine | verified — 3 tests |
 | crates/solana-engine | verified — 3 tests |
 | crates/adapter-aave | verified — 10 tests; status Unsupported |
@@ -111,23 +119,23 @@ Status per 2026-12-13: **prototype gated terverifikasi** — `cargo build/test/c
 | crates/adapter-kamino | verified — 9 tests; Unsupported |
 | crates/adapter-solend | verified — 9 tests; inactive s/d verifikasi deployment |
 | crates/simulator | verified — 15 tests; fixture/accounting model |
-| crates/strategy | verified — 10 tests |
-| crates/risk-policy | verified — 23 tests |
+| crates/strategy | verified - 11 tests; siklus same-venue + arbitrase lintas-venue (fixture) |
+| crates/risk-policy | verified — 30 tests; drawdown port QNA (belum di-wire ke RiskGate) |
 | crates/signing-interface | verified — 11 tests; no key |
-| crates/broadcaster | verified — 8 tests; IdempotencyGuard available but unwired (H-03) |
-| crates/reconciliation | verified — 8 tests; not wired to executor (H-02) |
-| crates/ai-advisory | verified — 20 tests; read-only default |
-| crates/telemetry | verified — 7 tests |
-| crates/live | verified — 38 tests; gated live/PLAN path, no signing/broadcast |
+| crates/broadcaster | verified — 8 tests; wired in runner via GuardedBridge (in-proses); restart via ledger (H-03) |
+| crates/reconciliation | verified — 14 tests; fail-closed empty receipt -> MissingData; not wired to executor (H-02) |
+| crates/ai-advisory | verified — 24 tests; read-only default |
+| crates/telemetry | verified — 8 tests |
+| crates/live | verified - 79 tests; gated live/PLAN path, no signing/broadcast |
 | apps/scanner | verified — 4 tests; default policy fail-closed (reject-all) |
-| apps/executor | verified — 37 tests; **disabled by default** (exit 2); H-01 closed; H-02..H-04 open |
+| apps/executor | verified - 49 tests; **disabled by default** (exit 2); H-01 closed; H-02..H-06 open; H-04 partial |
 
 **Audit/status:** H-01 closed; H-02..H-06 terbuka; M-01 closed; M-02..M-12 terbuka/sebagian; shipping candidate dan profit-ready **NO-GO**. Lihat `docs/EVIDENCE.md`, `docs/plans/FLH-100-MASTER-PLAN.md`, dan `docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md`.
 
 ## Roadmap, keputusan, kontrak
 
 - **Master plan 100% / shipping candidate:** [docs/plans/FLH-100-MASTER-PLAN.md](docs/plans/FLH-100-MASTER-PLAN.md) — tahap 0-6, peta komponen/tugas, shipping candidate, profit-readiness.
-- **Audit 2026-12-13:** [docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md](docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md) — H-01..H-06/M-01..M-12, baseline 270/22, current 292/22, drift docs.
+- **Audit 2026-12-13:** [docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md](docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md) — H-01..H-06/M-01..M-12, baseline 270/22, current 319/22, drift docs.
 - **Rencana renovasi live:** task-level ada di `docs/plans/FLH-100-MASTER-PLAN.md` (T1-T4 dan gate); file eksekusi internal tidak dipublikasikan.
 - **Riset:** ringkasan/evidence di `docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md`; raw research internal tidak dipublikasikan.
 - **Work breakdown legacy 21 task FLH-01..FLH-21:** [docs/evidence/WORK-PLAN.md](docs/evidence/WORK-PLAN.md) (index + EVIDENCE §2; bukan source of truth).
@@ -163,7 +171,7 @@ Flash Loan Hunter adalah salah satu proyek dalam portofolio ekosistem Dhaher Lab
 |---|---|---|
 | KUTA Ecosystem | Proyek ekosistem Dhaher Labs (mirror publik lintas platform) | [GitHub](https://github.com/mulkymalikuldhaher/kuta-ecosystem) · [GitLab](https://gitlab.com/mulkymalikuldhr/kuta-ecosystem) |
 | DhaherOS | Proyek OS Dhaher Labs (kontrol plane + operasi) | [GitLab](https://gitlab.com/mulkymalikuldhr/dhaheros) |
-| Flash Loan Hunter | Repositori ini — scanner kandidat transaksi atomik DeFi, fail-closed (skeleton v0.1.0) | repositori ini |
+| Flash Loan Hunter | Repositori ini — scanner kandidat transaksi atomik DeFi, fail-closed (gated prototype) | repositori ini |
 
 Referensi lanskap (bukan afiliasi): [500 AI Agent Projects](https://github.com/ashishpatel26/500-AI-Agents-Projects) — koleksi kurasi publik 500 proyek AI agent, dipakai sebagai referensi pemetaan lanskap ekosistem AI-agent.
 

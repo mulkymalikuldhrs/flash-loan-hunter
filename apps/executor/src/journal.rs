@@ -115,10 +115,14 @@ impl Journal {
         let mut next_seq: u64 = 0;
 
         if path.exists() {
+            let total_len = fs::metadata(&path)
+                .map_err(|e| JournalError::Io(e.to_string()))?
+                .len();
             let file = File::open(&path).map_err(|e| JournalError::Io(e.to_string()))?;
             let mut reader = BufReader::new(file);
             let mut raw: Vec<u8> = Vec::new();
             let mut line_no: usize = 0;
+            let mut valid_len: u64 = 0;
 
             loop {
                 raw.clear();
@@ -146,11 +150,16 @@ impl Journal {
                     // Baris terakhir tanpa newline → sisa crash, diabaikan.
                     break;
                 }
+                valid_len += n as u64;
                 if text.is_empty() {
                     continue;
                 }
                 if let Some((seq, intent_id, payload)) = parse_line(text) {
-                    next_seq = next_seq.max(seq + 1);
+                    let next = seq.checked_add(1).ok_or(JournalError::CorruptLine {
+                        line_no,
+                        reason: "seq overflow",
+                    })?;
+                    next_seq = next_seq.max(next);
                     entries.push(JournalEntry {
                         seq,
                         intent_id,
@@ -162,6 +171,16 @@ impl Journal {
                         reason: "baris tidak dapat diparse",
                     });
                 }
+            }
+            // Potong sisa crash (baris terakhir tanpa newline) agar append
+            // berikutnya tidak menempel pada fragmen korup.
+            if total_len > valid_len {
+                let f = OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .map_err(|e| JournalError::Io(e.to_string()))?;
+                f.set_len(valid_len)
+                    .map_err(|e| JournalError::Io(e.to_string()))?;
             }
         }
 
@@ -176,7 +195,10 @@ impl Journal {
     /// akan diabaikan saat recovery; baris tengah corrupt tetap error.
     pub fn append(&mut self, intent_id: &str, payload: &str) -> Result<JournalEntry, JournalError> {
         let seq = self.next_seq;
-        self.next_seq += 1;
+        let next_seq = seq.checked_add(1).ok_or(JournalError::CorruptLine {
+            line_no: 0,
+            reason: "seq overflow",
+        })?;
         let entry = JournalEntry {
             seq,
             intent_id: intent_id.to_string(),
@@ -188,9 +210,14 @@ impl Journal {
             intent = escape(intent_id),
             payload = escape(payload),
         );
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
             .open(&self.path)
             .map_err(|e| JournalError::Io(e.to_string()))?;
         file.write_all(line.as_bytes())
@@ -198,6 +225,7 @@ impl Journal {
         file.flush().map_err(|e| JournalError::Io(e.to_string()))?;
         file.sync_all()
             .map_err(|e| JournalError::Io(e.to_string()))?;
+        self.next_seq = next_seq;
         self.entries.push(entry.clone());
         Ok(entry)
     }
@@ -307,6 +335,29 @@ mod tests {
         let text = format!("0{SEP}i1{SEP}p1\nbaris-corrupt-tanpa-separator\n2{SEP}i3{SEP}p3\n");
         fs::write(&path, text).expect("tulis corrupt");
         let err = Journal::open(&path).expect_err("baris corrupt tengah harus ditolak");
+        assert!(matches!(err, JournalError::CorruptLine { .. }));
+    }
+
+    #[test]
+    fn torn_tail_truncated_then_append_reopens_clean() {
+        let path = tmp("torn-truncate");
+        let _ = fs::remove_file(&path);
+        let full = format!("0{SEP}i1{SEP}payload\n");
+        fs::write(&path, format!("{full}1{SEP}i2{SEP}pay")).expect("write torn");
+        let mut j = Journal::open(&path).expect("buka torn");
+        j.append("i3", "p3").expect("append setelah trunc");
+        let j2 = Journal::open(&path).expect("reopen bersih");
+        assert_eq!(j2.len(), 2);
+        assert_eq!(j2.get("i3").len(), 1);
+    }
+
+    #[test]
+    fn seq_max_is_corrupt_not_panic() {
+        let path = tmp("seq-max");
+        let _ = fs::remove_file(&path);
+        let text = format!("{}{SEP}i1{SEP}p\n", u64::MAX);
+        fs::write(&path, text).expect("write max");
+        let err = Journal::open(&path).expect_err("seq MAX harus corrupt, bukan panic");
         assert!(matches!(err, JournalError::CorruptLine { .. }));
     }
 

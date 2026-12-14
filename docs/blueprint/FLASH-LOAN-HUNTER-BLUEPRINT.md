@@ -187,7 +187,7 @@ Kandidat hanya dapat diteruskan bila `NetProfitConservative` melewati `min_net_p
 ### 4.2 Mengapa saldo gas awal nol bukan syarat yang layak untuk sistem
 
 - Pada transaksi Ethereum EIP-1559 biasa, node memeriksa saldo signer untuk nilai transaksi dan batas maksimum biaya gas sebelum eksekusi. Pinjaman yang baru ditarik di dalam eksekusi kontrak tidak dapat memenuhi pemeriksaan awal tersebut. [16]
-- Jika alamat worker sendiri tidak memiliki ETH tetapi relayer mengirim transaksi, relayer menjadi pihak yang membayar gas dan menanggung biaya kegagalan. Pembayaran kembali dari profit dapat menjadi mekanisme pemulihan biaya pada transaksi sukses, tetapi tidak menjadikan sistem tanpa modal atau tanpa pihak yang menanggung downside.
+- Jika alamat worker sendiri tidak memiliki ETH tetapi relayer mengirim transaksi, relayer menjadi pihak yang membayar gas dan menanggung biaya kegagalan. Pembayaran kembali dari profit dapat menjadi mekanisme pemulihan biaya pada transaksi sukses, tetapi tidak menjadikan sistem tanpa modal atau tanpa pihak yang menanggung downside. [92]
 - Solana memerlukan fee dalam SOL. Fee payer dapat dipisahkan dari pengirim, tetapi sponsor harus didanai dan menandatangani transaksi. Ini memindahkan saldo fee dari alamat worker ke sponsor. [14] [15]
 - Revert EVM membatalkan perubahan state, tetapi transaksi yang dijalankan tetap memakai gas. Flashbots Protect memiliki ketentuan khusus untuk tidak memasukkan transaksi yang gagal revert pada jalur tersebut; ketentuan ini tidak boleh disamaratakan pada public RPC, relay lain, atau chain lain. [17] [18]
 - Infrastruktur gratis mungkin berguna untuk prototipe dan riset, tetapi blueprint ini tidak menganggap free-tier RPC/AI sebagai infrastruktur produksi yang memiliki jaminan latency, throughput, availability, privasi, atau kapasitas.
@@ -196,7 +196,7 @@ Kandidat hanya dapat diteruskan bila `NetProfitConservative` melewati `min_net_p
 
 ### 4.3 MEV dan hasil bersih
 
-Arbitrase bersaing dengan searcher lain dan dapat mengalihkan sebagian besar nilai peluang menjadi gas/bid/inclusion cost. Private submission dapat mengurangi eksposur terhadap public mempool pada jalur yang mendukungnya, tetapi tetap membawa ketergantungan pada relay/builder, inclusion, dan kebijakan transaksi. [18] [19]
+Arbitrase bersaing dengan searcher lain dan dapat mengalihkan sebagian besar nilai peluang menjadi gas/bid/inclusion cost. Private submission dapat mengurangi eksposur terhadap public mempool pada jalur yang mendukungnya, tetapi tetap membawa ketergantungan pada relay/builder, inclusion, dan kebijakan transaksi. [18] [19] Studi flash-loan (working paper) melaporkan bahwa ketersediaan pinjaman mempersempit kendala pendanaan jangka pendek arbitrase dan memperkuat price discovery, dengan kenaikan depth/TVL tanpa penurunan slippage/volatilitas pada pool yang diuji; itu temuan working paper pada satu set pool, bukan jaminan untuk target [93].
 
 Blueprint tidak mengasumsikan adanya peluang yang cukup menguntungkan, tidak membuat estimasi profit tanpa data, dan tidak menjamin transaksi akan masuk blok/slot. Strategi likuidasi, arbitrase, dan rebalancing harus diperlakukan sebagai modul terpisah yang masing-masing punya aturan eligibility, profitability, dan test suite.
 
@@ -221,7 +221,7 @@ Strategi seperti sandwich/front-running terhadap pengguna, manipulasi oracle, at
 ### 4.5 Cara membaca kekuatan dan batas bukti
 
 - **Paper peer-reviewed:** sumber konferensi/jurnal di bawah mencakup periode, chain, protokol, dataset, dan metode tertentu. Peer review tidak berarti semua temuan berlaku pada deployment target atau menjamin hasil strategi. Contohnya studi flash-loan attacks, MEV, arbitrase dan likuidasi yang terbit pada FC, IEEE S&P, USENIX Security, ACM/WWW dan AFT. [59] [62] [63] [64] [68] [71] [76]
-- **Preprint/working paper:** naskah arXiv, SSRN, atau working paper dapat memberi temuan awal dan ide pengujian, tetapi statusnya tidak otomatis peer-reviewed. Dalam hasil yang diperiksa, *Searcher Competition in Block Building* dan *Arbitrage on Decentralized Exchanges* merupakan preprint arXiv; *Battle of the Bots* dan *Limits to Arbitrage in Decentralized Finance* tercatat sebagai posting SSRN. Jangan menyebutnya hasil peer-reviewed tanpa metadata publikasi terpisah yang terverifikasi. [65] [66] [67] [70]
+- **Preprint/working paper:** naskah arXiv, SSRN, atau working paper dapat memberi temuan awal dan ide pengujian, tetapi statusnya tidak otomatis peer-reviewed. Dalam hasil yang diperiksa, *Searcher Competition in Block Building* dan *Arbitrage on Decentralized Exchanges* merupakan preprint arXiv; *Battle of the Bots* dan *Limits to Arbitrage in Decentralized Finance* tercatat sebagai posting SSRN. Jangan menyebutnya hasil peer-reviewed tanpa metadata publikasi terpisah yang terverifikasi. [65] [66] [67] [70] [92] [93]
 - **Dokumentasi proyek/vendor:** sumber resmi Ethereum, Solana, Aave, Uniswap, Jito, Foundry dan Echidna membantu memahami interface atau kebijakan yang didokumentasikan. Dokumentasi bukan audit independen, dan aturan dapat berbeda menurut versi, chain, cluster atau perubahan jaringan. [19] [73] [77] [78] [79] [80] [81] [82]
 - **Tidak satu pun sumber ini membuktikan profitabilitas atau keamanan Flash Loan Hunter.** Paper dapat memberi bukti historis atau hasil model; dokumentasi dapat menjelaskan mekanisme. Kelayakan tetap memerlukan pemilihan target, verifikasi deployment, data mutakhir, implementasi, simulasi penuh, pengujian, review keamanan, dan rekonsiliasi biaya serta hasil aktual.
 
@@ -968,3 +968,5 @@ Status TODO adalah backlog rancangan. Item berlabel **blocked** memerlukan keput
 [89]: https://developers.openai.com/codex/guides/agents-md "OpenAI Codex — Custom instructions with AGENTS.md"
 [90]: https://doc.rust-lang.org/clippy/ "Clippy — Rust Documentation"
 [91]: https://github.com/crytic/building-secure-contracts "Building Secure Contracts — Trail of Bits"
+[92]: https://papers.ssrn.com/sol3/papers.cfm?abstract_id=4116909 "DeFi Flash Loans: What 'Atomicity' Makes Possible — Why Does This Innovation Not Already Exist in Traditional Finance? — Brad Chandler, Patrick Stiles & Jared Blinken, SSRN working paper, posted 31 May 2022 (6 pp.)"
+[93]: https://papers.ssrn.com/sol3/papers.cfm?abstract_id=5932835 "How Does Relaxing Capital Constraints Affect Market Liquidity? Evidence from Flash Loans — Simeng Li, SSRN working paper, posted 18 Dec 2025, revised 31 May 2026 (46 pp.)"

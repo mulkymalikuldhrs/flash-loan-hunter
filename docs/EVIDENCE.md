@@ -1,6 +1,6 @@
 # FLH — Evidence tunggal (rencana, rilis, kesiapan live)
 
-- **Status:** dokumen bukti konsolidasi; diperbarui 2026-12-13 dengan baseline 270/22, current 292/22 (2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2 + 1 test runner helper T1.2 + 1 test rejected logging T1.2 + 2 test run_live bridge T1.2 + 2 test boundary T1.2), H-01 closed, H-02..H-06/M-01..M-12, master plan, dan penilaian shipping/profit readiness.
+- **Status:** dokumen bukti konsolidasi; diperbarui 2026-12-14 dengan baseline 270/22, current 353/22 (2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2 + 1 test runner helper T1.2 + 1 test rejected logging T1.2 + 2 test run_live bridge T1.2 + 2 test boundary T1.2 + 2 test H-03 executor T1.2 + 1 test guard in-proses T1.2 + 1 test preflight pin T1.2 + 1 test H-02 missing data + 3 test H-04 decimals + 3 test H-04 identity/timing/limits + 2 test H-04 integration rejection + 1 test recover missing ledger + 7 test drawdown port QNA + 1 test config max_drawdown + 1 test dry-run default + 1 test zero-address intent + 5 test reconciliation spec + 5 test executor hardening + 6 test live hardening + 1 test telemetry + 1 test preflight-intent parity + 2 test live ledger hardening + 1 test discovery arbitrase lintas-venue), H-01 closed, H-02..H-06/M-01..M-12, master plan, dan penilaian shipping/profit readiness.
 **Provenance:** blueprint v0.4 (sha256 `993903aa5b2d235c1be30bfd0e10910573fec0e5e4703fe3fd18ebda65b932d3`).
 Blue print tetap source of truth tunggal (§12.13); dokumen ini tidak membuat aturan baru dan tidak
 mengubah kebijakan risiko. Isi bagian 2–4 dipindahkan **verbatim** dari file asalnya agar tidak ada
@@ -15,7 +15,7 @@ informasi yang hilang.
 | `docs/decisions/ADR-001-012-DRAFT-PACK.md` | 12 keputusan terbuka (status proposed) |
 | `docs/plans/FLH-100-MASTER-PLAN.md` | Master plan 100% / shipping candidate / profit readiness |
 | `docs/evidence/FLH-AUDIT-REPORT-2026-12-13.md` | Audit 2026-12-13: H-01..H-06/M-01..M-12, baseline 270/22, drift docs; catatan post-audit M-01/H-01 |
-| `docs/evidence/BASELINE-2026-12-13.md` | Baseline reproducible 2026-12-13 (270/22 sebelum 2 test H-01; current 292/22) |
+| `docs/evidence/BASELINE-2026-12-13.md` | Baseline reproducible 2026-12-13 (270/22 sebelum 2 test H-01; baseline 311/22) |
 | `docs/EVIDENCE.md` | **Dokumen ini** — rencana kerja, rilis 0.1.0, kesiapan live |
 
 ---
@@ -36,18 +36,18 @@ versi 0.1.0 dan mengisi dua limit yang sebelumnya dinyatakan "ditegakkan di luar
 | Komponen | Status (2026-12-13) | Bukti |
 |---|---|---|
 | Kill switch runtime (FR-13) | **Runtime re-read (H-01 fixed 2026-12-13)** — `FLH_KILL_SWITCH` dibaca ulang setiap siklus; hilang/tidak terbaca → engaged fail-closed | `runner.rs:reload_kill_switch`, `main.rs` path; 2 unit test; dynamic plan→stop; H-01 closed; M-01 separate |
-| Limit kerugian harian (`daily_loss_limit`) | **Didefinisikan, belum dihubungkan** — `DailyLossBudget` ada di guard, tapi tidak dipanggil runner | `guard.rs:90-188`; grep definition/tests only; H-02 |
+| Limit kerugian harian (`daily_loss_limit`) | **Partial** — `DailyLossBudget` dipanggil (observe/remaining) + sidecar persistensi `loss_today` lintas restart + rollover UTC hari (+2 test); ledger mencatat `cost_raw`/`success` sebenarnya (`kind=submitted`) + `pnl_unknown:true`; success-but-loss (PnL aset) data-blocker: bridge receipt tidak mengirim `realized_deltas` yang butuh `flh-reconciliation` — tidak difake; pre-sign error non-NoReceipt belum diakunasi | `guard.rs:90-188`, `live.rs` ledger, `runner.rs` H-02; H-02 partial |
 | Batas slippage (`max_slippage_bps`) | **Didefinisikan, belum dipanggil di `decide`** — helper ada, tapi live tidak memakainya | `live.rs:131-227`; `guard.rs:193-209`; H-04 |
-| Penekan submission duplikat (FR-09) | **Available sebagai pembungkus, belum dihubungkan ke jalur live** | `crates/broadcaster/src/lib.rs:209-254` (tests only); H-03; restart replan intent |
-| Konfigurasi live bertipe (limit, approval, signer, RPC) | **Tersedia** — parser strict, tanpa echo nilai | `apps/executor/src/config.rs`, 8 unit test |
-| Checklist pra-aktivasi (`--preflight`) | **Tersedia** — 14 pemeriksaan, exit 0 hanya bila semua lulus; tapi bisa READY dengan config yang live reject (H-04) | `guard::preflight`, 5 unit test; `:6` 14/14 PASS; live `:6` REJECT |
+| Penekan submission duplikat (FR-09) | **Executor menolak replan/resend via `resume_action` (+2 test)**; broadcaster `IdempotencyGuard` wired di runner via `GuardedBridge` (in-proses); restart via ledger `resume_action` | `crates/broadcaster/src/lib.rs:209-254` (tests only) + `crates/live/src/live.rs` guard; H-03 partial; restart replan intent |
+| Konfigurasi live bertipe (limit, approval, signer, RPC) | **Tersedia** — parser strict, tanpa echo nilai | `apps/executor/src/config.rs`, 10 unit test |
+| Checklist pra-aktivasi (`--preflight`) | **Tersedia** - 16 pemeriksaan, exit 0 hanya bila semua lulus; tapi bisa READY dengan config yang live reject (H-04) | `guard::preflight`, 5 unit test; `:6` 14/14 PASS; live `:6` REJECT |
 | Signing transaksi | **Tidak ada** — `NoopSigner` selalu menolak (§8.1) | `crates/signing-interface` |
 | Broadcast on-chain | **Tidak ada** — hanya `MockBroadcaster`, tanpa jaringan | `crates/broadcaster` |
 | Ingesti RPC live | **Tidak ada** — fixture/replay offline saja (ENV-03) | `crates/ingestion` |
 | Adapter protokol pilot | **BLOCKED** — menunggu ADR-002/003 + verifikasi deployment | `docs/decisions/ADR-001-012-DRAFT-PACK.md` |
 | Audit/audit pihak ketiga | **Belum ada** | — |
 
-**Status dokumen:** README/CHANGELOG/EVIDENCE lama menyimpan 207/21 dan 232/21; actual 2026-12-13 **292/22** (20 crate + 2 apps); baseline 270/22 sebelum penambahan test H-01/T1.1. H-01 closed; H-02..H-06/M-02..M-12; M-01 closed; shipping candidate dan profit-ready **NO-GO**. Lihat `docs/plans/FLH-100-MASTER-PLAN.md` dan `BASELINE-2026-12-13.md`.
+**Status dokumen:** README/CHANGELOG/EVIDENCE lama menyimpan 207/21 dan 232/21; actual 2026-12-14 **353/22** (20 crate + 2 apps); baseline 270/22 sebelum penambahan test H-01/T1.1. H-01 closed; H-02..H-06/M-02..M-12; M-01 closed; shipping candidate dan profit-ready **NO-GO**. Lihat `docs/plans/FLH-100-MASTER-PLAN.md` dan `BASELINE-2026-12-13.md`.
 
 Kesimpulan jujur: repo ini **siap sebagai gate dan rangka kerja**, belum siap sebagai bot trading
 live. Jarak yang tersisa bukan kode di repo ini, melainkan keputusan owner + komponen di luar repo
@@ -99,6 +99,7 @@ policy.min_net_profit = 1000000:6
 policy.max_gas_or_compute = 2000000:6
 policy.daily_loss_limit = 100000000:6
 policy.max_slippage_bps = 50
+policy.max_drawdown_bps = 1000
 policy.freshness_limit_ms = 2000
 live.approval_id = ADR-XXX
 live.approval_expires_ms = 4102444800000
@@ -109,7 +110,7 @@ EOF
 # 2. Tulis kontrol kill switch
 printf 'disengaged <catatan approver>\n' > kill.txt
 
-# 3. Periksa checklist (exit 0 hanya bila 14/14 lulus)
+# 3. Periksa checklist (exit 0 hanya bila 16/16 lulus)
 FLH_EXECUTOR_CONFIG=live.conf FLH_EXECUTOR_ENABLE=1 \
 FLH_KILL_SWITCH=kill.txt cargo run --offline -p flh-executor -- --preflight
 
@@ -141,7 +142,7 @@ Sampai kedelapan item itu ada, pernyataan yang benar adalah: **gate siap, ekseku
 
 | Pemeriksaan | Hasil (2026-12-13) |
 |---|---|
-|| `cargo test --offline --locked` | **292 passed / 0 failed** dev dan release (22 package; 0 ignored/skipped); baseline 270 sebelum 2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2 |
+|| `cargo test --offline --locked` | **353 passed / 0 failed** dev dan release (22 package; 0 ignored/skipped); baseline 270 sebelum 2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2 + 1 test H-02 missing data + 3 test H-04 decimals + 3 test H-04 identity/timing/limits + 2 test H-04 integration rejection + 1 test recover missing ledger + 7 test drawdown port QNA + 1 test config max_drawdown + 1 test dry-run default + 1 test zero-address intent + 5 test reconciliation spec + 5 test executor hardening + 6 test live hardening + 1 test telemetry + 1 test preflight-intent parity + 2 test live ledger hardening + 1 test discovery arbitrase lintas-venue |
 | `cargo clippy --offline --locked --all-targets -- -D warnings` | bersih |
 | `cargo fmt --all -- --check` | bersih |
 | Dependency eksternal | **0** (`Cargo.lock` 22 paket `flh-*`) |
@@ -149,7 +150,7 @@ Sampai kedelapan item itu ada, pernyataan yang benar adalah: **gate siap, ekseku
 | Config + enable tanpa kontrol kill | `EXECUTOR REFUSED: kill switch control not configured` → exit 2 |
 | Kill switch `engaged` | `EXECUTOR REFUSED: kill switch engaged (FR-13)` → exit 2 |
 | Kill switch `disengaged` + config lengkap | `EXECUTOR START PERMITTED (readiness gate only)` → exit 0 |
-| `--preflight` tanpa env | `NOT READY — 14 pemeriksaan gagal` → exit 2 |
+| `--preflight` tanpa env | `NOT READY - 15 pemeriksaan gagal` → exit 2 |
 | `--preflight` config `:6` lengkap | `READY` → exit 0, **tetapi** live `:6` REJECT `native_decimals,daily_loss_limit` (H-04) |
 | Live dry-run `:18` + fresh intent | `LIVE PLAN ... max_cost=500000000000000 (tidak ditandatangani)` |
 | Bridge unit tests | **5 pass / 0 fail** (M-01 closed: `SIGNER_CMD` quoted args, path ber-spasi, fail-closed kutip tidak konsisten) |
@@ -472,7 +473,7 @@ Blueprint menetapkan dirinya sebagai satu-satunya sumber rancangan/README/change
 
 **Master plan:** `docs/plans/FLH-100-MASTER-PLAN.md` (492 lines, 67,747 B, v1.2 core + v1.3 delta; T0.6 review log; synced with workspace copy `FLH-MASTER-PLAN-2026-12-13.md`).
 **Audit:** `FLH-AUDIT-REPORT-2026-12-13.md`; **baseline:** `BASELINE-2026-12-13.md`; **M-01 fix:** `CHANGE-RECORD-bridge-m01-20261213.md`; **H-01 fix:** `CHANGE-RECORD-executor-h01-20261213.md`.
-**Status:** prototype gated / 292/22 (baseline 270/22 sebelum 2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2); H-01 closed; H-02..H-06/M-02..M-12 terbuka/sebagian; M-01 closed; **shipping candidate NO-GO**; **profit-ready NO-GO**.
+**Status:** prototype gated / 353/22 (baseline 270/22 sebelum 2 test H-01 + 7 test T1.1 journal + 4 test ledger T1.2 + 1 test idempotency T1.2 + 3 test crash matrix T1.2 + 2 test duplicate/reorg T1.2 + 1 test resume action T1.2 + 1 test crash before sign T1.2 + 1 test ledger write failure T1.2 + 1 test recover missing ledger + 7 test drawdown port QNA + 1 test config max_drawdown + 1 test dry-run default + 1 test zero-address intent + 5 test reconciliation spec + 5 test executor hardening + 6 test live hardening + 1 test telemetry + 1 test preflight-intent parity + 2 test live ledger hardening + 1 test discovery arbitrase lintas-venue); H-01 closed; H-02..H-06/M-02..M-12 terbuka/sebagian; M-01 closed; **shipping candidate NO-GO**; **profit-ready NO-GO**.
 
 ### 12.1 Peta tahap dan task
 
@@ -498,7 +499,7 @@ Definisi: bisa mengukur edge net positif setelah semua biaya dan kegagalan, deng
 
 ### 12.4 Temuan H/M yang terkait
 
-- H-01 start-only kill → T1.3; **FIXED 2026-12-13** (`CR-FLH-20261213-03`): runtime re-read + fail-closed reload + 2 unit test + dynamic plan→stop. H-02 loss/reconciliation → T1.1/T1.2/T2.2/T2.3; H-03 idempotency unwired → T1.2/T2.2; H-04 intent/preflight mismatch → T1.5/T2.1; H-05 bridge allowlist/chain/signer → T2.4; H-06 docs drift → T0.7/T4.2.
+- H-01 start-only kill → T1.3; **FIXED 2026-12-13** (`CR-FLH-20261213-03`): runtime re-read + fail-closed reload + 2 unit test + dynamic plan→stop. H-02 loss/reconciliation → T1.1/T1.2/T2.2/T2.3; H-03 dedup in-proses wired via GuardedBridge; restart/replan via ledger → T1.2/T2.2; H-04 intent/preflight mismatch → T1.5/T2.1; H-05 bridge allowlist/chain/signer → T2.4; H-06 docs drift → T0.7/T4.2.
 - M-01 quoting path → T2.4; **FIXED 2026-12-13** via quoted-arg parser + path-with-space test (`CR-FLH-20261213-02`); M-12 exit code reject/error → T2.3/T1.4.
 - M-02..M-07 coverage (e2e, delay, replay, JSON/Keccak/EIP-1559) → T1.2/T2.2/T2.5/T3.3/T4.1.
 - M-08..M-12 toolchain/CI/ledger/shutdown/exit → T1.4/T2.3/T4.2.

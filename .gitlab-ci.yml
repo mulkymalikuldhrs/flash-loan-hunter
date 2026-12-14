@@ -1,13 +1,13 @@
 # Flash Loan Hunter — GitLab CI
 # Workspace ini zero-dependency, jadi seluruh gerbang dapat dijalankan offline
-# (ENV-04): build, 232 test, clippy -D warnings, dan fmt.
+# (ENV-04): test dev+release, clippy -D warnings, fmt, executor exit 2, bridge.
 
 stages:
   - verify
 
 verify:
   stage: verify
-  image: rust:1-slim
+  image: rust:1.100.1-slim
   variables:
     CARGO_NET_OFFLINE: "true"
   cache:
@@ -17,6 +17,7 @@ verify:
     - rustc --version
     - cargo --version
     - cargo test --offline --locked
+    - cargo test --release --offline --locked
     - cargo clippy --offline --locked --all-targets -- -D warnings
     - cargo fmt --all -- --check
     # Perilaku gate yang terdokumentasi: default menolak dengan exit 2.
@@ -27,3 +28,10 @@ verify:
       set -e
       if [ "$rc" -ne 2 ]; then echo "executor default harus exit 2, dapat $rc" >&2; exit 1; fi
       echo "executor default exit=2 (disabled-by-default) OK"
+
+bridge-test:
+  stage: verify
+  image: node:20-slim
+  script:
+    - node --version
+    - node --test tools/flh-bridge/test/bridge.test.mjs

@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bridge;
+pub mod guard_bridge;
 pub mod intent;
 pub mod json;
 pub mod keccak;
@@ -22,6 +23,7 @@ pub mod live;
 pub mod tx;
 
 pub use bridge::{BridgeError, ChainBridge, ProcessBridge, Receipt};
+pub use guard_bridge::GuardedBridge;
 pub use intent::parse_intent;
 pub use json::Json;
 pub use ledger::{

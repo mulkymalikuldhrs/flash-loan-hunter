@@ -39,6 +39,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agents;
+
 /// Protokol provider AI (kontrak SPEC-CONTRACT I-1; contoh §7.2 `openai-compatible`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderProtocol {

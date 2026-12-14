@@ -14,15 +14,18 @@ executor --live  ──stdin/stdout JSON──►  bridge.mjs  ──https──
 
 | Variabel | Wajib | Arti |
 | --- | --- | --- |
-| `FLH_RPC_URL` | ya | Endpoint JSON-RPC. Harus `https:` kecuali `FLH_ALLOW_INSECURE_RPC=1` (uji lokal saja). |
+| `FLH_RPC_URL` | ya (salah satu) | Endpoint JSON-RPC. Harus `https:` kecuali `FLH_ALLOW_INSECURE_RPC=1` (uji lokal saja). |
+| `FLH_RPC_URLS` | tidak | Daftar endpoint koma (multi-RPC failover, didahulukan atas `FLH_RPC_URL`). Semua URL divalidasi di muka (https/userinfo/allowlist); failover hanya pada gagal transport — error level-RPC tidak di-failover. |
 | `FLH_SIGNER_CMD` | untuk tanda tangan | Perintah proses signer. Argumen yang mengandung spasi harus diapit tanda kutip; bridge mem-parse tanda kutip tanpa shell. Menerima JSON `{"hash","chainId"}` di stdin, mengembalikan `{"r","s","yParity"}`. |
 | `FLH_SIGNER_ADDRESS` | ya | Alamat publik signer (bukan secret). |
 | `FLH_BRIDGE_TIMEOUT_MS` | tidak | Timeout per panggilan (default 20000). |
+| `FLH_RPC_ALLOWLIST_HOSTS` | **ya (untuk panggilan RPC)** | Daftar hostname RPC yang diizinkan (koma). Kosong/tidak diset → semua panggilan RPC ditolak (fail-closed). URL dengan userinfo (`user:pass@`) selalu ditolak. |
 
 Bridge tidak menyimpan key, tidak mencetak URL, dan hanya meneruskan metode
 JSON-RPC yang ada di whitelist (`eth_call`, `eth_getTransactionCount`,
 `eth_sendRawTransaction`, `eth_getTransactionReceipt`, `eth_chainId`,
-`eth_blockNumber`, `eth_estimateGas`, `eth_gasPrice`, `eth_maxPriorityFeePerGas`).
+`eth_blockNumber`, `eth_getBlockByNumber` (read-only, untuk `nonce_tx`),
+`eth_estimateGas`, `eth_gasPrice`, `eth_maxPriorityFeePerGas`).
 Metode lain ditolak.
 
 ## Menjalankan executor

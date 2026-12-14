@@ -44,12 +44,19 @@
 //!    menurut kontrak I-1.
 //! 3. Profit negatif tidak dapat direpresentasikan `Amount` (unsigned) — dalam kasus
 //!    tersebut `conservative_net_profit` mengembalikan `Err` dan kandidat REJECT.
-//! 4. `PolicyConfig.daily_loss_limit` dan `max_slippage_bps` dipertahankan sesuai
-//!    schema kontrak, tetapi tidak dievaluasi di `evaluate` (input riwayat loss dan
-//!    slippage aktual tidak tersedia pada signature kontrak); penegakannya milik
-//!    executor/telemetry. `None` pada kedua field tersebut TIDAK menolak di gate ini.
+//! 4. `PolicyConfig.daily_loss_limit`, `max_slippage_bps`, dan `max_drawdown_bps`
+//!    dipertahankan sesuai schema kontrak, tetapi tidak dievaluasi di `evaluate`
+//!    (input riwayat loss, slippage aktual, dan equity tidak tersedia pada
+//!    signature kontrak); penegakannya milik executor/telemetry. `None` pada
+//!    field-field tersebut TIDAK menolak di gate ini (preflight executor yang menolak).
 //! 5. `Amount` dibandingkan hanya bila `decimals` sama; perbedaan decimals → REJECT
 //!    (fail-closed; konversi numeraire adalah tanggung jawab simulator/domain).
+//!
+//! Port dari QNA (MIT): modul [`drawdown`] adalah adaptasi fixed-point dari
+//! `DrawdownMonitor` QNA (`C:\qna_main\quant_nanggroe\engine\risk\drawdown.py`);
+//! provenance lengkap di header modul tersebut. Komponen itu mandiri dan belum
+//! mengubah semantik [`RiskGate::evaluate`] — wiring membutuhkan keputusan
+//! owner atas limit dan sumber equity.
 //!
 //! Crate ini std-only, tanpa `unsafe`, tanpa panic di library path, tanpa I/O jaringan,
 //! tanpa key/secret, dan tanpa dependency eksternal (ENV-04, offline-buildable).
@@ -58,6 +65,10 @@
 
 use flh_domain::{conservative_net_profit, Amount, Candidate, PolicyDecision};
 use flh_simulator::SimulationResult;
+
+pub mod drawdown;
+
+pub use drawdown::{DrawdownInfo, DrawdownMonitor, DrawdownSnapshot};
 
 /// Konfigurasi kebijakan risiko operator (kontrak SPEC-CONTRACT I-1; FR-07).
 ///
@@ -76,6 +87,10 @@ pub struct PolicyConfig {
     pub max_gas_or_compute: Option<Amount>,
     /// Batas kerugian harian — dipertahankan untuk schema kontrak; penegakan di executor.
     pub daily_loss_limit: Option<Amount>,
+    /// Batas drawdown dari peak equity (bps, `1..=10000`) — modul [`drawdown`];
+    /// diedit di config file executor (`policy.max_drawdown_bps`), bukan di kode.
+    /// `None` → preflight menolak start; penegakan nilai butuh sumber equity (H-02).
+    pub max_drawdown_bps: Option<u32>,
     /// Umur maksimum snapshot (ms). `None` → REJECT.
     pub freshness_limit_ms: Option<u64>,
 }
@@ -90,6 +105,7 @@ impl Default for PolicyConfig {
             max_slippage_bps: None,
             max_gas_or_compute: None,
             daily_loss_limit: None,
+            max_drawdown_bps: None,
             freshness_limit_ms: None,
         }
     }
@@ -432,6 +448,7 @@ mod tests {
             max_slippage_bps: Some(50),
             max_gas_or_compute: Some(Amount::new(150_000, 6)),
             daily_loss_limit: Some(Amount::new(1_000_000, 6)),
+            max_drawdown_bps: Some(1_000),
             freshness_limit_ms: Some(2_000),
         }
     }

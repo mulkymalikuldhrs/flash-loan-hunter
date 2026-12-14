@@ -26,6 +26,7 @@ function fakeRpc() {
       calls.push(request.method);
       const replies = {
         eth_chainId: "0xaa36a7",
+        eth_getBlockByNumber: { transactions: [{ nonce: "0x7", hash: "0x" + "cd".repeat(32) }] },
         eth_getTransactionCount: "0x7",
         eth_sendRawTransaction: "0x" + "ab".repeat(32),
         eth_getTransactionReceipt: {
@@ -47,7 +48,7 @@ function fakeRpc() {
 
 function startBridge(env) {
   const child = spawn(process.execPath, [bridgePath], {
-    env: { ...process.env, ...env },
+    env: { ...process.env, FLH_RPC_ALLOWLIST_HOSTS: "127.0.0.1", ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const lines = readline.createInterface({ input: child.stdout });
@@ -154,6 +155,124 @@ test("menolak metode di luar whitelist dan RPC non-https", async () => {
 
     const unknown = await bridge.request({ id: 2, method: "debug_traceCall" });
     assert.match(unknown.error.message, /tidak dikenal/);
+  } finally {
+    bridge.close();
+  }
+});
+
+test("URL RPC dengan kredensial (userinfo) ditolak", async () => {
+  const bridge = startBridge({ FLH_RPC_URL: "https://user:pass@example.invalid" });
+  try {
+    const res = await bridge.request({ id: 1, method: "chain_id" });
+    assert.match(res.error.message, /kredensial/);
+  } finally {
+    bridge.close();
+  }
+});
+
+test("host allowlist: mismatch ditolak, match lolos", async () => {
+  const { server, port } = await fakeRpc();
+  const url = `http://127.0.0.1:${port}`;
+  let bridge = startBridge({
+    FLH_RPC_URL: url,
+    FLH_ALLOW_INSECURE_RPC: "1",
+    FLH_RPC_ALLOWLIST_HOSTS: "good.example",
+  });
+  try {
+    const denied = await bridge.request({ id: 1, method: "chain_id" });
+    assert.match(denied.error.message, /allowlist/);
+  } finally {
+    bridge.close();
+  }
+  bridge = startBridge({
+    FLH_RPC_URL: url,
+    FLH_ALLOW_INSECURE_RPC: "1",
+    FLH_RPC_ALLOWLIST_HOSTS: "127.0.0.1",
+  });
+  try {
+    const ok = await bridge.request({ id: 2, method: "chain_id" });
+    assert.equal(ok.result, "0xaa36a7");
+  } finally {
+    bridge.close();
+    server.close();
+  }
+});
+
+test("nonce_tx menemukan hash dari blok dan null bila tak ada", async () => {
+  const { server, port } = await fakeRpc();
+  const bridge = startBridge({
+    FLH_RPC_URL: `http://127.0.0.1:${port}`,
+    FLH_ALLOW_INSECURE_RPC: "1",
+  });
+  try {
+    const found = await bridge.request({ id: 1, method: "nonce_tx", params: { nonce: 7 } });
+    assert.equal(found.result, "0x" + "cd".repeat(32));
+    const missing = await bridge.request({ id: 2, method: "nonce_tx", params: { nonce: 9 } });
+    assert.equal(missing.result, null);
+  } finally {
+    bridge.close();
+    server.close();
+  }
+});
+
+test("allowlist kosong -> RPC ditolak fail-closed", async () => {
+  const { server, port } = await fakeRpc();
+  const bridge = startBridge({
+    FLH_RPC_URL: `http://127.0.0.1:${port}`,
+    FLH_ALLOW_INSECURE_RPC: "1",
+    FLH_RPC_ALLOWLIST_HOSTS: "",
+  });
+  try {
+    const res = await bridge.request({ id: 1, method: "chain_id" });
+    assert.match(res.error.message, /allowlist/i);
+  } finally {
+    bridge.close();
+    server.close();
+  }
+});
+
+async function deadPort() {
+  const { server, port } = await fakeRpc();
+  server.close();
+  return port;
+}
+
+test("multi-RPC failover ke endpoint hidup berikutnya", async () => {
+  const dead = await deadPort();
+  const { server, port } = await fakeRpc();
+  const bridge = startBridge({
+    FLH_RPC_URLS: `http://127.0.0.1:${dead},http://127.0.0.1:${port}`,
+    FLH_ALLOW_INSECURE_RPC: "1",
+  });
+  try {
+    const res = await bridge.request({ id: 1, method: "chain_id" });
+    assert.equal(res.result, "0xaa36a7");
+  } finally {
+    bridge.close();
+    server.close();
+  }
+});
+
+test("multi-RPC semua mati -> tidak terjangkau; satu URL kotor menolak semua", async () => {
+  const d1 = await deadPort();
+  const d2 = await deadPort();
+  let bridge = startBridge({
+    FLH_RPC_URLS: `http://127.0.0.1:${d1},http://127.0.0.1:${d2}`,
+    FLH_ALLOW_INSECURE_RPC: "1",
+  });
+  try {
+    const res = await bridge.request({ id: 1, method: "chain_id" });
+    assert.match(res.error.message, /tidak terjangkau/);
+  } finally {
+    bridge.close();
+  }
+  bridge = startBridge({
+    FLH_RPC_URLS: `http://127.0.0.1:${d2},https://user:pass@example.invalid`,
+    FLH_ALLOW_INSECURE_RPC: "1",
+  });
+  try {
+    const res = await bridge.request({ id: 2, method: "chain_id" });
+    assert.match(res.error.message, /kredensial/);
   } finally {
     bridge.close();
   }
