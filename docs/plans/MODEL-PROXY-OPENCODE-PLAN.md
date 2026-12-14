@@ -1,64 +1,50 @@
-# Rencana Model Proxy ala-OpenCode (untuk semua coding agent)
+# Rencana OpenCode Proxy (model OpenCode CLI untuk semua agent)
 
-Status: MVP terimplementasi di `tools/model-proxy/` (crate Rust terpisah,
-std-only, HTTP). Dokumen ini adalah rencana + batas MVP yang jujur.
+Status: **MVP terimplementasi** di `tools/opencode-proxy/` (crate Rust
+terpisah, std-only). Pivot dari rencana awal: backend proxy adalah
+**OpenCode CLI itu sendiri** (`opencode run`), bukan upstream HTTP langsung.
+Proxy `tools/model-proxy` yang sudah ada tetap dipertahankan sebagai jalur
+langsung-ke-upstream; keduanya bisa hidup berdampingan di port berbeda.
 
-## Tujuan
-Satu endpoint lokal OpenAI-compatible (`http://127.0.0.1:20129/v1`) yang
-bisa dipanggil semua coding agent, dengan:
-- **Auto-detect**: saat start dan berkala, proxy mem-probe katalog
-  (`GET /models`) semua upstream terkonfigurasi.
-- **Auto-catalog**: `GET /v1/models` menggabungkan katalog semua upstream
-  (dedupe per model id).
-- **Auto-fallback saat lag/gagal**: timeout/HTTP 5xx/429/JSON rusak pada
-  satu upstream → coba upstream berikutnya (error level-RPC dikembalikan
-  apa adanya, tidak di-failover).
-- **Round-robin**: urutan percobaan berotasi per request.
-- **Daemon + Windows startup hidden**: tugas terjadwal ONLOGON menjalankan
-  daemon tanpa jendela (`tools/model-proxy/install-startup.ps1`).
-- **UI Rust minimal**: halaman status teks di `GET /` proxy (MVP ini);
-  panel egui di `apps/ui` membaca `/health` adalah fase lanjutan.
+## Arsitektur MVP
+- Endpoint OpenAI-compatible di `127.0.0.1:20130`:
+  `GET /v1/models`, `POST /v1/chat/completions` (+`/v1/completions`), `GET /health`, `GET /` status teks.
+- **Auto-catalog**: gabungan (1) provider+model terkonfigurasi di
+  `~/.config/opencode/opencode.json`, (2) cache katalog lokal OpenCode
+  (`~/.cache/opencode/models.json`) terbatas pada provider yang sama —
+  tanpa menjalankan `opencode models` (perintah itu teramati hang >300s
+  di mesin ini saat refresh jaringan; timeout-probe CLI adalah fase lanjut).
+  Cache katalog 60 detik.
+- **Delegasi**: request chat diterjemahkan menjadi satu prompt
+  (`role: content` per pesan, maks 24000 char) lalu dijalankan sebagai
+  `opencode run --pure --format json --dir <tmp kosong> -m <provider/model> <prompt>`
+  tanpa `--auto` (izin tool ditolak, perubahan file terkurung di dir tmp).
+  Output JSON events diparse (`type:text` → teks jawaban; `step_finish`
+  → usage token). Timeout per percobaan via thread + cancel flag + `kill`.
+- **Auto-fallback**: bila model yang diminta gagal (error event 429/timeout/
+  exit bukan-nol), proxy mencoba model `:free` berikutnya dari katalog
+  secara round-robin (maks 3 percobaan total) sebelum menyerah.
+- **Auth**: opsional `OPENCODE_PROXY_TOKEN` (Bearer) untuk `/v1/*`.
+- **Daemon + Windows startup**: `tools/opencode-proxy/run.ps1` (launcher,
+  dipakai shortcut Desktop) dan `install-startup.ps1` (Scheduled Task ONLOGON
+  hidden, `-WhatIf` terverifikasi — registrasi manual oleh pemilik).
+- **UI Rust minimal**: halaman status teks `GET /` (MVP). Panel egui di
+  `apps/ui` membaca `/health` adalah fase lanjutan dengan skema JSON yang sama.
 
-## Arsitektur MVP (`tools/model-proxy`)
-- Rust std-only (tanpa dependensi eksternal, sejalan kebijakan workspace):
-  `TcpListener` + thread per koneksi + HTTP client manual via `TcpStream`.
-- Konfigurasi: file JSON `model-proxy.json` (path via env
-  `MODEL_PROXY_CONFIG`), atau default bawaan:
-  listen `127.0.0.1:20129`, timeout 20000ms, satu upstream
-  `9router` di `http://127.0.0.1:20128/v1` (kunci dari env
-  `NINE_ROUTER_API_KEY` bila ada — nilai tidak pernah dicetak).
-- Katalog di-cache 60 detik; kegagalan probe menaikkan fail-streak dan
-  upstream dengan streak >= 3 dilewati sampai ada yang berhasil lagi.
-- Auth proxy opsional: env `MODEL_PROXY_TOKEN` — bila diset, `/v1/*`
-  wajib `Authorization: Bearer <token>`.
-- **Batasan MVP (disengaja, tercatat):**
-  - Hanya upstream `http://` (std-only tidak bisa TLS). Upstream https
-    (mis. Unorouter/OpenRouter langsung) butuh keputusan dependensi TLS
-    atau tetap lewat router lokal http (9Router) — jalur yang dipakai
-    semua agent di mesin ini sekarang.
-  - Respons di-buffer utuh (bukan streaming SSE frame-per-frame);
-    klien streaming akan menerima payload utuh di akhir. Fase 2:
-    forwarding chunked/SSE apa adanya.
-  - Jalur Anthropic (`/v1/messages`, Claude Code native) belum diterjemahkan;
-    proxy MVP melayani bentuk OpenAI (`/v1/chat/completions`, `/v1/models`).
+## Batasan MVP (tercatat jujur)
+- Bukan streaming: jawaban utuh dikembalikan sekaligus (`stream:true`
+  diabaikan secara konten — tetap satu respons lengkap).
+- Tool-calling dari agent pemanggil tidak diteruskan; delegasi
+  `opencode run` berjalan tanpa persetujuan tool, jadi jawabannya murni teks.
+- Claude Code (Anthropic Messages) belum bisa memakai proxy ini langsung
+  tanpa lapisan terjemahan protokol (fase lanjutan).
+- Model `combo`/`MIXTURE` pada 9Router bisa meneruskan ke upstream berbayar;
+  hanya id beralias `:free` yang gratisnya terkonfirmasi dari katalog.
 
-## Integrasi per agent (setelah daemon jalan)
-| Agent | Cara pakai proxy |
+## Integrasi agent
+| Agent | Status |
 |---|---|
-| OpenCode / DevEco | Tambah provider `baseURL=http://127.0.0.1:20129/v1`; model id dari katalog proxy. DevEco sudah berisi provider 9router+uno langsung (sesi sebelumnya) dan bisa ditambah provider proxy ini tanpa menghapusnya. |
-| Codex | `[model_providers.proxy]` dengan `base_url` proxy + `env_key` token proxy bila diset. |
-| Continue / Cursor dsb. | OpenAI-compatible custom base URL ke proxy. |
-| Claude Code | Belum: butuh terjemahan Anthropic↔OpenAI (fase lanjutan, perlu keputusan cakupan). |
-
-## Windows startup hidden
-`tools/model-proxy/install-startup.ps1` mendaftarkan Scheduled Task
-ONLOGON (tindakan PowerShell `-WindowStyle Hidden` menjalankan
-`run.ps1`), restart-on-failure 3x. `-WhatIf` untuk pratinjau;
-`-Uninstall` untuk melepas. Registrasi tidak dilakukan otomatis oleh
-dokumen ini — jalankan skripnya secara sadar.
-
-## Urutan fase lanjutan
-1. SSE streaming passthrough + upstream HTTPS (keputusan dependensi TLS).
-2. Terjemahan Anthropic Messages untuk Claude Code.
-3. Panel status proxy di `apps/ui` (egui) membaca `/health`.
-4. Persistensi kesehatan upstream antar-restart (saat ini in-memory).
+| DevEco Code | Provider `opencode-proxy` ditambahkan bersama provider langsungnya; model default tidak diubah |
+| OpenCode | Backend-nya sendiri — tidak perlu proxy |
+| Codex / Continue / Cursor | Tinggal arahkan OpenAI-compatible base URL ke `http://127.0.0.1:20130/v1` (konfigurasi per agent oleh pemilik) |
+| Claude Code | Menunggu terjemahan Anthropic (fase lanjutan) |

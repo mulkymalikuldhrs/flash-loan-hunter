@@ -1,0 +1,16 @@
+[package]
+name = "flh-opencode-proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Workspace terpisah: daemon lokal ini sengaja di luar workspace FLH
+# (zero-dep std-only; tidak menambah member workspace root).
+[workspace]
+
+[[bin]]
+name = "flh-opencode-proxy"
+path = "src/main.rs"
+
+[profile.release]
+overflow-checks = true
